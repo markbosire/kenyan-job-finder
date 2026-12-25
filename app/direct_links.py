@@ -20,6 +20,8 @@ import ipaddress
 import json
 import logging
 import re
+import threading
+import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from difflib import SequenceMatcher
@@ -29,6 +31,8 @@ from urllib.parse import parse_qs, unquote, urljoin, urlparse
 import requests
 from bs4 import BeautifulSoup
 
+from posting_validation import classify_posting, match_posting, parse_posting_html
+from provider_lookups import lookup_jobgether_job
 from .db import get_db, init_db_conn
 
 lgr = logging.getLogger()
@@ -48,6 +52,7 @@ DEFAULT_TIMEOUT = 10
 DEFAULT_WORKERS = 6
 REFRESH_DAYS = 14
 BLOCKED_RETRY_DAYS = 1
+SEARCH_REFRESH_DAYS = 7
 
 STATUS_RESOLVED = "resolved"
 STATUS_DIRECT = "direct"
@@ -55,6 +60,8 @@ STATUS_LOGIN_REQUIRED = "login_required"
 STATUS_BLOCKED = "blocked"
 STATUS_UNRESOLVED = "unresolved"
 STATUS_ERROR = "error"
+STATUS_EXPIRED = "expired"
+STATUS_REMOVED = "removed"
 
 # Social, sharing, auth, tracking and app-store hosts never count as a direct
 # job posting target.
@@ -698,6 +705,9 @@ def resolve_job_link(job_url, source="", timeout=DEFAULT_TIMEOUT, session=None,
             return {"direct_url": "", "status": STATUS_BLOCKED,
                     "final_url": resp.url or url, "reason": f"http_{status}"}
         if status >= 400:
+            if status in (404, 410):
+                return {"direct_url": "", "status": STATUS_REMOVED,
+                        "final_url": resp.url or url, "reason": f"http_{status}"}
             return {"direct_url": "", "status": STATUS_ERROR,
                     "final_url": resp.url or url, "reason": f"http_{status}"}
 
@@ -706,11 +716,21 @@ def resolve_job_link(job_url, source="", timeout=DEFAULT_TIMEOUT, session=None,
         if _is_login_url(final_url):
             return {"direct_url": "", "status": STATUS_LOGIN_REQUIRED,
                     "final_url": final_url, "reason": "redirected_to_login"}
+
+        html = resp.text or ""
+        page_info = parse_posting_html(html, final_url)
+        if page_info.get("blocked"):
+            return {"direct_url": "", "status": STATUS_BLOCKED,
+                    "final_url": final_url, "reason": "challenge_page"}
+        if page_info.get("missing"):
+            return {"direct_url": "", "status": STATUS_REMOVED,
+                    "final_url": final_url, "reason": "posting_not_found"}
+        if page_info.get("expired"):
+            return {"direct_url": "", "status": STATUS_EXPIRED,
+                    "final_url": final_url, "reason": "posting_expired"}
         if final_host and final_host != host and not _is_blocked_host(final_url):
             return {"direct_url": strip_tracking_params(final_url), "status": STATUS_RESOLVED,
                     "final_url": final_url, "reason": "http_redirect"}
-
-        html = resp.text or ""
         candidates = extract_direct_candidates(html, final_url)
         direct = _cross_host_candidate(candidates, {final_host})
         reason = "page_link"
@@ -742,6 +762,21 @@ def resolve_job_link(job_url, source="", timeout=DEFAULT_TIMEOUT, session=None,
                                  or not same_host_redirect):
                     chosen = followed
             if _hostname(chosen) != final_host or not same_host_redirect:
+                # The followed target may itself be an expired/removed ATS
+                # page (e.g. Taleo "unavailable requisition"). Check it
+                # before caching a Go-to-posting link.
+                if chosen != final_url and _hostname(chosen) != final_host:
+                    target_check = _validate_posting_page(
+                        chosen, "", "", session=session, timeout=timeout,
+                        require_match=False,
+                    )
+                    if target_check["status"] in (STATUS_EXPIRED,
+                                                  STATUS_REMOVED):
+                        return {"direct_url": "",
+                                "status": target_check["status"],
+                                "final_url": chosen,
+                                "reason": (target_check.get("reason")
+                                           or target_check["status"])}
                 return {"direct_url": chosen, "status": STATUS_RESOLVED,
                         "final_url": final_url, "reason": reason}
 
@@ -866,8 +901,8 @@ def _description_apply_urls(description):
     return out
 
 
-def _best_fuzzy_cross_match(item, cross_rows):
-    best_url = ""
+def _best_fuzzy_cross_row(item, cross_rows):
+    best_row = None
     best_score = 0.0
     for row in cross_rows:
         candidate_url = row.get("target") or ""
@@ -878,15 +913,154 @@ def _best_fuzzy_cross_match(item, cross_rows):
         score = _title_similarity(item.get("title"), row.get("title"))
         if score < 0.80:
             continue
-        # Slight preference for rows that already resolved to an ATS target.
         if row.get("is_direct"):
             score += 0.02
         if score > best_score:
             best_score = score
-            best_url = candidate_url
+            best_row = row
             if best_score >= 1.02:
                 break
-    return best_url if best_score >= 0.80 else ""
+    return best_row if best_score >= 0.80 else None
+
+
+def _best_fuzzy_cross_match(item, cross_rows):
+    row = _best_fuzzy_cross_row(item, cross_rows)
+    return row.get("target") if row else ""
+
+
+def _validate_posting_page(url, title="", company="", session=None,
+                           timeout=DEFAULT_TIMEOUT, require_match=True, now=None):
+    """Fetch a candidate URL and verify it is an active, matching posting."""
+    safe = clean_url(url)
+    if not safe or _is_blocked_host(safe) or _is_login_url(safe):
+        return {"status": "invalid", "reason": "invalid_url"}
+    if is_search_results_url(safe):
+        return {"status": "invalid", "reason": "search_results_url"}
+    own_session = session is None
+    if own_session:
+        session = _new_session()
+    try:
+        resp = _fetch(session, safe, timeout)
+        if resp is None:
+            return {"status": "unreachable", "reason": "request_failed",
+                    "final_url": safe}
+        http_status = int(resp.status_code)
+        final_url = clean_url(resp.url or safe) or safe
+        if http_status in (404, 410):
+            return {"status": STATUS_REMOVED, "reason": f"http_{http_status}",
+                    "final_url": final_url}
+        if http_status in (401, 403, 407, 429, 451, 999):
+            return {"status": STATUS_BLOCKED, "reason": f"http_{http_status}",
+                    "final_url": final_url}
+        if http_status >= 400:
+            return {"status": "error", "reason": f"http_{http_status}",
+                    "final_url": final_url}
+        html = resp.text or ""
+        info = parse_posting_html(html, final_url, now=now)
+        if info.get("blocked"):
+            return {"status": STATUS_BLOCKED, "reason": "challenge_page",
+                    "final_url": final_url, "info": info}
+        if info.get("missing"):
+            return {"status": STATUS_REMOVED, "reason": "posting_not_found",
+                    "final_url": final_url, "info": info}
+        if info.get("expired"):
+            return {"status": STATUS_EXPIRED, "reason": "posting_expired",
+                    "final_url": final_url, "info": info}
+        if require_match:
+            verified, title_score, company_ok = match_posting(
+                info, title, company
+            )
+            if not verified:
+                return {
+                    "status": "invalid",
+                    "reason": "title_company_mismatch",
+                    "final_url": final_url,
+                    "match_score": title_score,
+                    "company_ok": company_ok,
+                    "info": info,
+                }
+        return {
+            "status": "active",
+            "reason": "verified_posting",
+            "final_url": final_url,
+            "info": info,
+        }
+    finally:
+        if own_session:
+            session.close()
+
+
+def _resolve_verified_candidate(candidate_url, title, company, session,
+                                timeout, source_url="", trust_source=True,
+                                now=None):
+    """Validate a resolved candidate and return a resolver result dict.
+
+    When the candidate is carried over from another scraped source row, the
+    row's own source URL is validated too. A blocked/unreachable source page
+    with a known non-search target is kept only for those trusted cross-source
+    transfers; newly discovered candidates must verify as active.
+    """
+    candidate = clean_url(candidate_url)
+    if not candidate or _is_blocked_host(candidate) or _is_login_url(candidate) \
+            or is_search_results_url(candidate):
+        return {"direct_url": "", "status": STATUS_UNRESOLVED,
+                "reason": "invalid_candidate"}
+    source = clean_url(source_url) if source_url else ""
+    if source and source != candidate:
+        source_check = _validate_posting_page(
+            source, title, company, session=session, timeout=timeout,
+            require_match=True, now=now,
+        )
+        if source_check["status"] in (STATUS_EXPIRED, STATUS_REMOVED):
+            return {"direct_url": "", "status": source_check["status"],
+                    "reason": source_check.get("reason") or source_check["status"]}
+        if source_check["status"] == "active":
+            # Source row is active; still catch a dead/expired external
+            # target that was cached before this validation existed.
+            target_check = _validate_posting_page(
+                candidate, "", "", session=session, timeout=timeout,
+                require_match=False, now=now,
+            )
+            if target_check["status"] in (STATUS_EXPIRED, STATUS_REMOVED):
+                return {"direct_url": "",
+                        "status": target_check["status"],
+                        "reason": (target_check.get("reason")
+                                   or target_check["status"])}
+            return {"direct_url": candidate, "status": STATUS_RESOLVED,
+                    "reason": "verified_source_match"}
+        # Source page could not be checked (rate limit/challenge) or did not
+        # parse; validate the target directly for expiry/removal.
+        target_check = _validate_posting_page(
+            candidate, "", "", session=session, timeout=timeout,
+            require_match=False, now=now,
+        )
+        if target_check["status"] in (STATUS_EXPIRED, STATUS_REMOVED):
+            return {"direct_url": "", "status": target_check["status"],
+                    "reason": target_check.get("reason") or target_check["status"]}
+        if target_check["status"] == "active":
+            return {"direct_url": candidate, "status": STATUS_RESOLVED,
+                    "reason": "verified_target"}
+        if trust_source and source_check["status"] in (
+                STATUS_BLOCKED, "unreachable"):
+            return {"direct_url": candidate, "status": STATUS_RESOLVED,
+                    "reason": "trusted_source_transfer"}
+        return {"direct_url": "", "status": (STATUS_BLOCKED
+                                             if source_check["status"] == STATUS_BLOCKED
+                                             else STATUS_UNRESOLVED),
+                "reason": source_check.get("reason") or "candidate_unverified"}
+
+    check = _validate_posting_page(
+        candidate, title, company, session=session, timeout=timeout,
+        require_match=True, now=now,
+    )
+    if check["status"] == "active":
+        return {"direct_url": candidate, "status": STATUS_RESOLVED,
+                "reason": "verified_posting"}
+    if check["status"] in (STATUS_EXPIRED, STATUS_REMOVED, STATUS_BLOCKED):
+        return {"direct_url": "", "status": check["status"],
+                "reason": check.get("reason") or check["status"]}
+    return {"direct_url": "", "status": STATUS_UNRESOLVED,
+            "reason": check.get("reason") or "candidate_unverified"}
 
 
 def lookup_myjobmag_job(title, company=""):
@@ -898,10 +1072,102 @@ def lookup_myjobmag_job(title, company=""):
         return None
 
 
+_LINKEDIN_LOOKUP_LOCK = threading.Lock()
+_LINKEDIN_LOOKUP_LAST = {}
+
+
+def _throttle_linkedin_lookup(min_interval=2.8):
+    with _LINKEDIN_LOOKUP_LOCK:
+        now = time.monotonic()
+        wait = _LINKEDIN_LOOKUP_LAST.get("search", 0.0) + min_interval - now
+        if wait > 0:
+            time.sleep(wait)
+        _LINKEDIN_LOOKUP_LAST["search"] = time.monotonic()
+
+
+def lookup_linkedin_job(title, company="", timeout=DEFAULT_TIMEOUT):
+    """Lightweight LinkedIn guest jobs search for GoogleJobs via-LinkedIn rows."""
+    title = str(title or "").strip()
+    company = str(company or "").strip()
+    if not title:
+        return None
+    queries = [f"{title} {company}".strip(), title]
+    session = _new_session()
+    try:
+        for query in queries:
+            url = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
+            params = {"keywords": query, "location": "Kenya", "start": 0}
+            resp = None
+            for attempt in range(2):
+                _throttle_linkedin_lookup()
+                try:
+                    resp = session.get(
+                        url, params=params, timeout=timeout,
+                        allow_redirects=True,
+                    )
+                except requests.RequestException:
+                    resp = None
+                if resp is not None and resp.status_code == 200:
+                    break
+                if resp is not None and resp.status_code == 429 and attempt == 0:
+                    time.sleep(1.5)
+                    continue
+                break
+            if resp is None or resp.status_code != 200:
+                continue
+            soup = BeautifulSoup(resp.text or "", "lxml")
+            candidates = []
+            for card in soup.select("li"):
+                link = card.select_one('a[href*="/jobs/view/"]')
+                if not link:
+                    continue
+                href = link.get("href") or ""
+                m = re.search(r"/jobs/view/(?:[^/?#]*-)?(\d+)", href)
+                if not m:
+                    continue
+                card_title_el = card.select_one(
+                    ".base-search-card__title, h3"
+                )
+                card_company_el = card.select_one(
+                    ".base-search-card__subtitle, h4"
+                )
+                card_title = (
+                    card_title_el.get_text(" ", strip=True)
+                    if card_title_el else link.get_text(" ", strip=True)
+                )
+                card_company = (
+                    card_company_el.get_text(" ", strip=True)
+                    if card_company_el else ""
+                )
+                if not card_title:
+                    continue
+                if company and card_company and not _companies_compatible(
+                        company, card_company):
+                    continue
+                score = _title_similarity(title, card_title)
+                if score < 0.80:
+                    continue
+                candidates.append((score, m.group(1), card_title,
+                                   card_company))
+            if candidates:
+                candidates.sort(key=lambda row: -row[0])
+                score, job_id, card_title, card_company = candidates[0]
+                return {
+                    "url": f"https://www.linkedin.com/jobs/view/{job_id}",
+                    "title": card_title,
+                    "company": card_company,
+                    "job_id": job_id,
+                }
+    finally:
+        session.close()
+    return None
+
+
 def _empty_source_bucket():
     return {
         "checked": 0, "resolved": 0, "direct": 0, "login_required": 0,
-        "blocked": 0, "unresolved": 0, "error": 0,
+        "blocked": 0, "unresolved": 0, "error": 0, "expired": 0,
+        "removed": 0,
     }
 
 
@@ -926,7 +1192,8 @@ def resolve_database_links(db_path, force=False, dry_run=False,
         init_db_conn(conn)
         all_rows = conn.execute(
             "SELECT url, title, company, location, description, source, "
-            "direct_url, direct_url_status, direct_url_resolved_at FROM jobs"
+            "direct_url, direct_url_status, direct_url_resolved_at, "
+            "direct_url_search_checked_at FROM jobs"
         ).fetchall()
         if source:
             wanted = source.strip().lower()
@@ -943,6 +1210,9 @@ def resolve_database_links(db_path, force=False, dry_run=False,
         cutoff_short = (now - timedelta(days=BLOCKED_RETRY_DAYS)).strftime(
             "%Y-%m-%dT%H:%M:%SZ"
         )
+        search_cutoff = (now - timedelta(days=SEARCH_REFRESH_DAYS)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
 
         todo = []
         skipped = 0
@@ -955,13 +1225,20 @@ def resolve_database_links(db_path, force=False, dry_run=False,
             is_search = (src.strip().lower() == "googlejobs"
                          or _host_matches(host, "google.com")
                          or host.startswith("google."))
+            search_checked = str(row["direct_url_search_checked_at"] or "")
+            search_due = bool(
+                force or not search_checked or search_checked < search_cutoff
+            )
             if not force and row["direct_url_resolved_at"]:
                 resolved_at = str(row["direct_url_resolved_at"])
                 status = row["direct_url_status"] or ""
-                # Keep retrying unresolved Google search rows so newly
-                # scraped MyJobMag/source jobs can be matched in the same run.
+                # Unresolved Google search rows are retried when the provider
+                # search cooldown expires (or with --force), so one batch of
+                # dead provider rows does not burn requests every cron run.
                 if is_search and status == STATUS_UNRESOLVED:
-                    pass
+                    if not search_due:
+                        skipped += 1
+                        continue
                 else:
                     cutoff = (cutoff_short
                               if status in (STATUS_ERROR, STATUS_BLOCKED)
@@ -977,6 +1254,7 @@ def resolve_database_links(db_path, force=False, dry_run=False,
                 "location": row["location"] or "",
                 "description": row["description"] or "",
                 "is_search": is_search,
+                "search_due": search_due,
             })
             if limit and len(todo) >= int(limit):
                 break
@@ -990,9 +1268,13 @@ def resolve_database_links(db_path, force=False, dry_run=False,
             "blocked": 0,
             "unresolved": 0,
             "error": 0,
+            "expired": 0,
+            "removed": 0,
             "cross_source_matches": 0,
             "fuzzy_matches": 0,
             "myjobmag_matches": 0,
+            "linkedin_matches": 0,
+            "jobgether_matches": 0,
             "description_url_matches": 0,
             "dry_run": bool(dry_run),
             "by_source": {},
@@ -1014,14 +1296,7 @@ def resolve_database_links(db_path, force=False, dry_run=False,
             candidate = direct if direct.startswith(("http://", "https://")) else url
             if not candidate.startswith(("http://", "https://")):
                 return
-            key = _match_key(title, company)
-            if key:
-                existing = cross_index.get(key)
-                if existing is None:
-                    cross_index[key] = (candidate, bool(direct))
-                elif direct and not existing[1]:
-                    cross_index[key] = (candidate, True)
-            cross_rows_by_url[url] = {
+            row_obj = {
                 "url": url,
                 "title": title or "",
                 "company": company or "",
@@ -1031,6 +1306,14 @@ def resolve_database_links(db_path, force=False, dry_run=False,
                 "is_direct": bool(direct),
                 "source": source or "",
             }
+            key = _match_key(title, company)
+            if key:
+                existing = cross_index.get(key)
+                if existing is None:
+                    cross_index[key] = (candidate, bool(direct), row_obj)
+                elif direct and not existing[1]:
+                    cross_index[key] = (candidate, True, row_obj)
+            cross_rows_by_url[url] = row_obj
 
         for r in all_rows:
             r_url = r["url"] or ""
@@ -1083,82 +1366,217 @@ def resolve_database_links(db_path, force=False, dry_run=False,
                 source=item["source"],
             )
 
-        for item in search_todo:
-            url, src = item["url"], item["source"]
-            title = item["title"]
-            company = item["company"]
-            key = _match_key(title, company)
-            hit = cross_index.get(key) if key else None
-            if hit and hit[0] != url:
-                results[url] = (src, {
-                    "direct_url": hit[0], "status": STATUS_RESOLVED,
-                    "final_url": url, "reason": "cross_source_match",
-                })
-                continue
-            resolved = None
-            via = _via_source(item["location"])
-            if via.lower() == "myjobmag":
-                match = lookup_myjobmag_job(title, company)
-                if match and match.get("url") and match["url"] != url:
-                    target = match["url"]
-                    # MyJobMag detail pages link to the employer ATS through
-                    # /apply-now/<id>; follow it to the direct destination.
-                    try:
-                        sub = resolve_job_link(
-                            target, source="MyJobMag", timeout=timeout
+        if search_todo:
+            search_session = _new_session()
+            try:
+                for item in search_todo:
+                    url, src = item["url"], item["source"]
+                    title = item["title"]
+                    company = item["company"]
+                    key = _match_key(title, company)
+                    hit = cross_index.get(key) if key else None
+                    if hit and hit[0] != url:
+                        row = hit[2]
+                        verified = _resolve_verified_candidate(
+                            hit[0], title, company, search_session, timeout,
+                            source_url=row.get("url") or "",
+                            trust_source=True,
                         )
-                        if (sub.get("status") == STATUS_RESOLVED
-                                and sub.get("direct_url")):
-                            target = sub["direct_url"]
-                    except Exception:
-                        pass
-                    resolved = {
-                        "direct_url": target,
-                        "status": STATUS_RESOLVED,
-                        "final_url": url,
-                        "reason": "myjobmag_lookup",
-                    }
-            if resolved is None:
-                for cand in _description_apply_urls(item["description"]):
-                    if cand != url:
-                        resolved = {
-                            "direct_url": cand,
-                            "status": STATUS_RESOLVED,
+                        results[url] = (src, {
+                            "direct_url": verified.get("direct_url", ""),
+                            "status": verified["status"],
                             "final_url": url,
-                            "reason": "description_apply_url",
-                        }
-                        break
-            if resolved is None:
-                fuzzy_url = _best_fuzzy_cross_match(
-                    item, list(cross_rows_by_url.values())
-                )
-                if fuzzy_url and fuzzy_url != url:
-                    resolved = {
-                        "direct_url": fuzzy_url,
-                        "status": STATUS_RESOLVED,
-                        "final_url": url,
-                        "reason": "fuzzy_cross_source_match",
-                    }
-            results[url] = (src, resolved or {
-                "direct_url": "", "status": STATUS_UNRESOLVED,
-                "final_url": url, "reason": "google_search_page",
-            })
+                            "reason": ("cross_source_match"
+                                       if verified["status"] == STATUS_RESOLVED
+                                       else verified.get("reason") or verified["status"]),
+                            "match": "cross_source_match",
+                        })
+                        continue
+                    resolved = None
+                    failed_status = None
+                    failed_reason = ""
+                    search_checked_row = bool(item.get("is_search"))
+                    via = _via_source(item["location"])
+                    if via.lower() == "myjobmag" and item.get("search_due"):
+                        match = lookup_myjobmag_job(title, company)
+                        if match and match.get("url") and match["url"] != url:
+                            mj_url = match["url"]
+                            mj_check = _resolve_verified_candidate(
+                                mj_url, title, company, search_session, timeout,
+                                source_url="", trust_source=False,
+                            )
+                            if mj_check["status"] == STATUS_RESOLVED:
+                                target = mj_url
+                                # MyJobMag detail pages link to the employer
+                                # ATS through /apply-now/<id>; follow it.
+                                try:
+                                    sub = resolve_job_link(
+                                        target, source="MyJobMag",
+                                        timeout=timeout, session=search_session,
+                                    )
+                                except Exception:
+                                    sub = {}
+                                if sub.get("status") in (STATUS_EXPIRED,
+                                                         STATUS_REMOVED):
+                                    failed_status = sub["status"]
+                                    failed_reason = sub.get("reason") or sub["status"]
+                                else:
+                                    if (sub.get("status") == STATUS_RESOLVED
+                                            and sub.get("direct_url")):
+                                        target = sub["direct_url"]
+                                        target_check = _validate_posting_page(
+                                            target, title, company,
+                                            session=search_session,
+                                            timeout=timeout,
+                                            require_match=False,
+                                        )
+                                        if target_check["status"] in (
+                                                STATUS_EXPIRED, STATUS_REMOVED):
+                                            failed_status = target_check["status"]
+                                            failed_reason = (target_check.get("reason")
+                                                             or target_check["status"])
+                                            target = ""
+                                    if target and failed_status is None:
+                                        resolved = {
+                                            "direct_url": target,
+                                            "status": STATUS_RESOLVED,
+                                            "final_url": url,
+                                            "reason": "myjobmag_lookup",
+                                            "match": "myjobmag_lookup",
+                                        }
+                            elif mj_check["status"] in (STATUS_EXPIRED,
+                                                        STATUS_REMOVED,
+                                                        STATUS_BLOCKED):
+                                failed_status = mj_check["status"]
+                                failed_reason = (mj_check.get("reason")
+                                                 or mj_check["status"])
+                    elif via.lower() == "linkedin" and item.get("search_due"):
+                        match = lookup_linkedin_job(title, company,
+                                                    timeout=timeout)
+                        if match and match.get("url") and match["url"] != url:
+                            li_url = match["url"]
+                            li_check = _resolve_verified_candidate(
+                                li_url, title, company, search_session, timeout,
+                                source_url="", trust_source=False,
+                            )
+                            if li_check["status"] == STATUS_RESOLVED:
+                                resolved = {
+                                    "direct_url": li_url,
+                                    "status": STATUS_RESOLVED,
+                                    "final_url": url,
+                                    "reason": "linkedin_lookup",
+                                    "match": "linkedin_lookup",
+                                }
+                            elif li_check["status"] in (STATUS_EXPIRED,
+                                                        STATUS_REMOVED,
+                                                        STATUS_BLOCKED):
+                                failed_status = li_check["status"]
+                                failed_reason = (li_check.get("reason")
+                                                 or li_check["status"])
+                    elif via.lower() == "jobgether" and item.get("search_due"):
+                        match = lookup_jobgether_job(title, company,
+                                                     timeout=timeout)
+                        if match and match.get("url") and match["url"] != url:
+                            jg_url = clean_url(match["url"])
+                            if (jg_url
+                                    and not _is_blocked_host(jg_url)
+                                    and not _is_login_url(jg_url)
+                                    and not is_search_results_url(jg_url)):
+                                resolved = {
+                                    "direct_url": jg_url,
+                                    "status": STATUS_RESOLVED,
+                                    "final_url": url,
+                                    "reason": "jobgether_lookup",
+                                    "match": "jobgether_lookup",
+                                }
+                    if resolved is None:
+                        for cand in _description_apply_urls(item["description"]):
+                            if cand == url:
+                                continue
+                            cand_check = _resolve_verified_candidate(
+                                cand, title, company, search_session, timeout,
+                                source_url="", trust_source=False,
+                            )
+                            if cand_check["status"] == STATUS_RESOLVED:
+                                resolved = {
+                                    "direct_url": cand_check["direct_url"],
+                                    "status": STATUS_RESOLVED,
+                                    "final_url": url,
+                                    "reason": "description_apply_url",
+                                    "match": "description_apply_url",
+                                }
+                                break
+                            if cand_check["status"] in (STATUS_EXPIRED,
+                                                        STATUS_REMOVED):
+                                failed_status = cand_check["status"]
+                                failed_reason = (cand_check.get("reason")
+                                                 or cand_check["status"])
+                    if resolved is None:
+                        fuzzy_row = _best_fuzzy_cross_row(
+                            item, list(cross_rows_by_url.values())
+                        )
+                        if fuzzy_row and fuzzy_row.get("target") != url:
+                            fuzzy_check = _resolve_verified_candidate(
+                                fuzzy_row["target"], title, company,
+                                search_session, timeout,
+                                source_url=fuzzy_row.get("url") or "",
+                                trust_source=True,
+                            )
+                            if fuzzy_check["status"] == STATUS_RESOLVED:
+                                resolved = {
+                                    "direct_url": fuzzy_check["direct_url"],
+                                    "status": STATUS_RESOLVED,
+                                    "final_url": url,
+                                    "reason": "fuzzy_cross_source_match",
+                                    "match": "fuzzy_cross_source_match",
+                                }
+                            elif fuzzy_check["status"] in (STATUS_EXPIRED,
+                                                           STATUS_REMOVED):
+                                failed_status = fuzzy_check["status"]
+                                failed_reason = (fuzzy_check.get("reason")
+                                                 or fuzzy_check["status"])
+                    if resolved is not None:
+                        resolved["search_checked"] = search_checked_row
+                        results[url] = (src, resolved)
+                    elif failed_status in (STATUS_EXPIRED, STATUS_REMOVED,
+                                           STATUS_BLOCKED):
+                        results[url] = (src, {
+                            "direct_url": "", "status": failed_status,
+                            "final_url": url,
+                            "reason": failed_reason or failed_status,
+                            "search_checked": search_checked_row,
+                        })
+                    else:
+                        results[url] = (src, {
+                            "direct_url": "", "status": STATUS_UNRESOLVED,
+                            "final_url": url, "reason": "google_search_page",
+                            "search_checked": search_checked_row,
+                        })
+            finally:
+                try:
+                    search_session.close()
+                except Exception:
+                    pass
 
         for url, (src, result) in results.items():
             stats["checked"] += 1
             status = result.get("status") or STATUS_ERROR
             if status not in ("resolved", "direct", "login_required", "blocked",
-                              "unresolved", "error"):
+                              "unresolved", "error", "expired", "removed"):
                 status = "error"
             stats[status] = stats.get(status, 0) + 1
-            reason = result.get("reason") or ""
-            if reason in ("cross_source_match", "fuzzy_cross_source_match"):
+            match_type = result.get("match") or result.get("reason") or ""
+            if match_type in ("cross_source_match", "fuzzy_cross_source_match"):
                 stats["cross_source_matches"] += 1
-            if reason == "fuzzy_cross_source_match":
+            if match_type == "fuzzy_cross_source_match":
                 stats["fuzzy_matches"] += 1
-            elif reason == "myjobmag_lookup":
+            elif match_type == "myjobmag_lookup":
                 stats["myjobmag_matches"] += 1
-            elif reason == "description_apply_url":
+            elif match_type == "linkedin_lookup":
+                stats["linkedin_matches"] += 1
+            elif match_type == "jobgether_lookup":
+                stats["jobgether_matches"] += 1
+            elif match_type == "description_apply_url":
                 stats["description_url_matches"] += 1
             src_key = src or "Unknown"
             bucket = stats["by_source"].setdefault(src_key, _empty_source_bucket())
@@ -1169,11 +1587,19 @@ def resolve_database_links(db_path, force=False, dry_run=False,
             if status != STATUS_RESOLVED:
                 direct_url = ""
             if not dry_run:
-                conn.execute(
-                    """UPDATE jobs SET direct_url=?, direct_url_status=?,
-                       direct_url_resolved_at=? WHERE url=?""",
-                    (direct_url, status, now_str, url),
-                )
+                if result.get("search_checked"):
+                    conn.execute(
+                        """UPDATE jobs SET direct_url=?, direct_url_status=?,
+                           direct_url_resolved_at=?,
+                           direct_url_search_checked_at=? WHERE url=?""",
+                        (direct_url, status, now_str, now_str, url),
+                    )
+                else:
+                    conn.execute(
+                        """UPDATE jobs SET direct_url=?, direct_url_status=?,
+                           direct_url_resolved_at=? WHERE url=?""",
+                        (direct_url, status, now_str, url),
+                    )
         if not dry_run:
             conn.commit()
 
@@ -1181,19 +1607,23 @@ def resolve_database_links(db_path, force=False, dry_run=False,
                                        key=lambda kv: -kv[1]["checked"]):
             log.info(
                 "Direct links %-22s checked=%d resolved=%d direct=%d "
-                "login=%d blocked=%d unresolved=%d error=%d",
+                "login=%d blocked=%d unresolved=%d expired=%d removed=%d error=%d",
                 src_name, bucket["checked"], bucket["resolved"], bucket["direct"],
                 bucket["login_required"], bucket["blocked"], bucket["unresolved"],
+                bucket.get("expired", 0), bucket.get("removed", 0),
                 bucket["error"],
             )
         log.info(
             "Direct links done: checked=%d resolved=%d direct=%d login=%d "
-            "blocked=%d unresolved=%d error=%d cross_source=%d fuzzy=%d "
-            "myjobmag=%d description_url=%d%s",
+            "blocked=%d unresolved=%d expired=%d removed=%d error=%d "
+            "cross_source=%d fuzzy=%d myjobmag=%d linkedin=%d "
+            "jobgether=%d description_url=%d%s",
             stats["checked"], stats["resolved"], stats["direct"],
             stats["login_required"], stats["blocked"], stats["unresolved"],
-            stats["error"], stats["cross_source_matches"],
-            stats["fuzzy_matches"], stats["myjobmag_matches"],
+            stats.get("expired", 0), stats.get("removed", 0), stats["error"],
+            stats["cross_source_matches"], stats["fuzzy_matches"],
+            stats["myjobmag_matches"], stats.get("linkedin_matches", 0),
+            stats.get("jobgether_matches", 0),
             stats["description_url_matches"],
             " (dry-run)" if dry_run else "",
         )

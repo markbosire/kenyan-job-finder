@@ -33,6 +33,14 @@ import requests
 from bs4 import BeautifulSoup
 
 from .db import get_db, init_db_conn
+from source_patterns import (
+    EXTERNAL_AGGREGATOR,
+    LINKEDIN,
+    MIXED_AGGREGATOR,
+    PLATFORM_AGGREGATOR,
+    PLATFORM_OR_EXTERNAL,
+    pattern_kind,
+)
 from .direct_links import (
     _host_matches,
     _hostname,
@@ -75,7 +83,9 @@ REQUEST_HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
 }
 
-DETECTOR_VERSION = "2026-12-25.3"
+DETECTOR_VERSION = "2026-12-25.5"
+STATUS_EXPIRED = "expired"
+STATUS_REMOVED = "removed"
 DEFAULT_TIMEOUT = 10
 DEFAULT_WORKERS = 6
 REFRESH_DAYS = 14
@@ -850,16 +860,8 @@ def _analyze_sentence(sentence, source="description", context_apply=False,
                 "reason": "description_link" if source == "description" else "page_text_link",
                 "detail": snippet,
             })
-            if apply_url and not emails and not form_word:
-                # A linked online application destination is still an online
-                # channel even if the target page cannot be fetched.
-                evidence.append({
-                    "channel": APPLICATION_METHOD_FORM,
-                    "kind": "page_apply_url" if source == "page" else "description_apply_url",
-                    "source": source,
-                    "weight": round(0.20 * context_weight, 3),
-                    "detail": f"Application link {safe}: {snippet}",
-                })
+            # External apply links are candidates only; the target page is
+            # fetched and checked for a form/email before classifying.
     return evidence, candidates
 
 
@@ -939,15 +941,6 @@ def analyze_text(text, source="description", base_weight=1.0):
                             "reason": "description_anchor",
                             "detail": _short_snippet(block or text_context),
                         })
-                        if not _extract_emails(block):
-                            evidence.append({
-                                "channel": APPLICATION_METHOD_FORM,
-                                "kind": ("page_apply_url" if source == "page"
-                                         else "description_apply_url"),
-                                "source": source,
-                                "weight": round(0.22 * base_weight, 3),
-                                "detail": f"Application link {safe}: {_short_snippet(block)}",
-                            })
         except Exception:
             pass
 
@@ -1677,13 +1670,13 @@ _PLATFORM_APPLY_MARKER_RE = re.compile(
 )
 
 
-def _platform_apply_control_evidence(raw_html, page_url):
+def _platform_apply_control_signals(raw_html, page_url):
     """Detect platform-native apply controls from original DOM markers.
 
-    LinkedIn's guest job cards expose the real apply mechanism via tracking /
-    impression markers (onsite Easy Apply vs offsite apply modal). Those modal
-    wrappers are otherwise stripped as boilerplate, so inspect the raw HTML
-    markers before DOM cleanup. This is mechanism-based, not source-name based.
+    Onsite Easy Apply/onsite controls are in-site application evidence.
+    Offsite controls mean the application goes to an external destination;
+    that external link still has to be discovered and checked (not assumed an
+    online form). Returns (evidence, meta).
     """
     markers = []
     for match in _PLATFORM_APPLY_MARKER_RE.finditer(raw_html or ""):
@@ -1701,11 +1694,15 @@ def _platform_apply_control_evidence(raw_html, page_url):
               and "join_link" not in lower
               and not offsite_control):
             offsite_control = value
-    if not onsite_control and not offsite_control:
-        return []
     host = _hostname(page_url)
     platform = "linkedin" if _host_matches(host, "linkedin.com") else "platform"
     label = "LinkedIn" if platform == "linkedin" else "Platform"
+    meta = {
+        "platform": platform,
+        "onsite": bool(onsite_control),
+        "offsite": bool(offsite_control and not onsite_control),
+        "offsite_control": offsite_control,
+    }
     if onsite_control:
         return [{
             "channel": APPLICATION_METHOD_FORM,
@@ -1716,17 +1713,28 @@ def _platform_apply_control_evidence(raw_html, page_url):
                        f"application happens through the {label} form"),
             "platform": platform,
             "onsite": True,
-        }]
-    return [{
-        "channel": APPLICATION_METHOD_FORM,
-        "kind": "page_platform_offsite_apply",
-        "source": "page",
-        "weight": 0.46,
-        "detail": (f"{label} apply control ({offsite_control}); "
-                   f"online application (destination behind sign-in)"),
-        "platform": platform,
-        "onsite": False,
-    }]
+        }], meta
+    return [], meta
+
+
+_REDIRECT_LINK_PATH_RE = re.compile(
+    r"/(?:redirect|redir|out|go|click|external|apply-now|away|url)(?:/|$)",
+    re.I,
+)
+
+
+def _is_external_link(url, page_url):
+    if not url:
+        return False
+    try:
+        url_host = _hostname(url)
+        page_host = _hostname(page_url)
+        path = (urlparse(url).path or "").lower()
+    except ValueError:
+        return False
+    if url_host and page_host and url_host != page_host:
+        return True
+    return bool(_REDIRECT_LINK_PATH_RE.search(path))
 
 
 def analyze_html(html, page_url):
@@ -1735,6 +1743,7 @@ def analyze_html(html, page_url):
         return {
             "evidence": [], "candidates": [], "main_text": "",
             "page_title": "", "blocked": False, "expired": False,
+            "js_only": False, "offsite_apply": False,
         }
     raw = str(html)
     soup = BeautifulSoup(raw, "lxml")
@@ -1758,18 +1767,56 @@ def analyze_html(html, page_url):
             "main_text": page_text_all[:1000],
             "page_title": page_title,
             "blocked": blocked, "expired": expired,
+            "js_only": False, "offsite_apply": False,
         }
-    evidence = []
-    candidates = []
+
+    # JS-only / empty app shells: detect from server-rendered visible text.
+    visible_soup = BeautifulSoup(raw, "lxml")
+    for tag in visible_soup(
+            ["script", "style", "noscript", "template", "svg"]):
+        tag.decompose()
+    visible_text = _clean_text(visible_soup.get_text(" ", strip=True))
+    executable_scripts = 0
+    for tag in soup.find_all("script"):
+        stype = (tag.get("type") or "").strip().lower()
+        if "ld+json" in stype or "application/json" in stype:
+            continue
+        executable_scripts += 1
+    shell_signal = bool(re.search(
+        r"(?:__next_data__|__nuxt__|window\.__|id=[\"'](?:root|app|__next)[\"']|"
+        r"<app-root|<div[^>]+id=[\"']app[\"']|enable\s+javascript|"
+        r"loading\.\.\.)",
+        raw[:50000], re.I,
+    ))
+    js_only = bool(
+        len(visible_text) < 150
+        and (shell_signal or (executable_scripts >= 1 and len(visible_text) < 60))
+    )
 
     # 0. Platform-native apply markers (before modal wrappers are pruned).
-    marker_evidence = _platform_apply_control_evidence(raw, page_url)
-    evidence.extend(marker_evidence)
+    marker_evidence, marker_meta = _platform_apply_control_signals(
+        raw, page_url
+    )
+    offsite_apply = bool(marker_meta.get("offsite"))
 
     # 1. JSON-LD JobPosting structured data (original HTML/scripts).
     ld_ev, ld_cand = _jsonld_evidence(soup, page_url)
-    evidence.extend(ld_ev)
-    candidates.extend(ld_cand)
+    if js_only:
+        # JS shell with no readable server HTML: do not infer a method from
+        # shell/JSON-LD hints alone. Keep discovered URLs as candidates to
+        # follow and judge on a readable target page instead.
+        return {
+            "evidence": [],
+            "candidates": _dedupe_candidates(ld_cand),
+            "main_text": "",
+            "page_title": page_title,
+            "blocked": False,
+            "expired": False,
+            "js_only": True,
+            "offsite_apply": offsite_apply,
+        }
+    evidence = list(marker_evidence) + list(ld_ev)
+    candidates = list(ld_cand)
 
     # Cleaned DOM for controls, forms, CF emails and visible text.
     page_soup = _clean_dom(raw)
@@ -1812,19 +1859,29 @@ def analyze_html(html, page_url):
         )
         safe = _safe_http_url(href, base=page_url)
         if is_apply_control:
-            evidence.append({
-                "channel": APPLICATION_METHOD_FORM,
-                "kind": "page_apply_link",
-                "source": "page",
-                "weight": 0.28,
-                "detail": f"Apply link: {_short_snippet(own)}",
-            })
-            if safe:
+            if safe and _is_external_link(safe, page_url):
+                # External apply destination: follow/check the target page
+                # instead of assuming it is an online form.
                 candidates.append({
                     "url": safe, "priority": 95,
-                    "reason": "apply_control",
+                    "reason": "apply_control_external",
                     "detail": _short_snippet(own),
                 })
+            else:
+                # Same-host apply route or login/signup-gated platform apply.
+                evidence.append({
+                    "channel": APPLICATION_METHOD_FORM,
+                    "kind": "page_apply_link",
+                    "source": "page",
+                    "weight": 0.28,
+                    "detail": f"Apply link: {_short_snippet(own)}",
+                })
+                if safe and not _looks_like_apply_path(safe):
+                    candidates.append({
+                        "url": safe, "priority": 90,
+                        "reason": "apply_control_platform",
+                        "detail": _short_snippet(own),
+                    })
             continue
         if not safe:
             continue
@@ -1890,16 +1947,22 @@ def analyze_html(html, page_url):
                 if safe:
                     inline_url = safe
                 break
+        external_button = bool(
+            inline_url and _is_external_link(inline_url, page_url)
+        )
         if inline_url:
             candidates.append({
                 "url": inline_url, "priority": 92,
-                "reason": "apply_button_url",
+                "reason": ("apply_button_external" if external_button
+                           else "apply_button_url"),
                 "detail": _short_snippet(label),
             })
         onclick = btn.get("onclick") or ""
         for raw_url in _URL_RE.findall(onclick):
             safe = _safe_http_url(raw_url, base=page_url)
             if safe:
+                if _is_external_link(safe, page_url):
+                    external_button = True
                 candidates.append({
                     "url": safe, "priority": 88,
                     "reason": "apply_button_onclick",
@@ -1909,13 +1972,15 @@ def analyze_html(html, page_url):
             address = unquote(mailto).strip().lower().rstrip(".")
             if "@" in address:
                 evidence.extend(_analyze_mailto_anchor(address, label))
-        evidence.append({
-            "channel": APPLICATION_METHOD_FORM,
-            "kind": "page_apply_control",
-            "source": "page",
-            "weight": 0.26,
-            "detail": f"Apply control: {_short_snippet(label, 100)}",
-        })
+        if not external_button:
+            # Button triggers an in-site action (modal/JS form/platform apply).
+            evidence.append({
+                "channel": APPLICATION_METHOD_FORM,
+                "kind": "page_apply_control",
+                "source": "page",
+                "weight": 0.26,
+                "detail": f"Apply control: {_short_snippet(label, 100)}",
+            })
 
     # 4. Application forms.
     for form in page_soup.find_all("form"):
@@ -1939,13 +2004,6 @@ def analyze_html(html, page_url):
                 "reason": "embedded_application",
                 "detail": f"Embedded application frame: {_short_snippet(ctx)}",
             })
-            evidence.append({
-                "channel": APPLICATION_METHOD_FORM,
-                "kind": "page_embedded_form",
-                "source": "page",
-                "weight": 0.32,
-                "detail": f"Embedded application/form frame: {_short_snippet(ctx, 160)}",
-            })
 
     # 6. Embedded state/JSON apply URLs (raw HTML scripts, filtered reasons).
     for item in extract_direct_candidates(raw, page_url)[:6]:
@@ -1960,13 +2018,6 @@ def analyze_html(html, page_url):
             "priority": 80 if int(item.get("score") or 0) >= 80 else 60,
             "reason": f"embedded:{reason_raw}",
             "detail": "Embedded application link",
-        })
-        evidence.append({
-            "channel": APPLICATION_METHOD_FORM,
-            "kind": "page_embedded_apply_destination",
-            "source": "page",
-            "weight": 0.30,
-            "detail": f"Embedded application destination ({reason_raw}): {url}",
         })
 
     # 7. Main job content text (strip forms, buttons and boilerplate widgets).
@@ -2060,6 +2111,8 @@ def analyze_html(html, page_url):
         "page_title": page_title,
         "blocked": blocked,
         "expired": expired,
+        "js_only": False,
+        "offsite_apply": offsite_apply,
     }
 
 
@@ -2246,6 +2299,7 @@ def detect_application_method(job, fetch=True, timeout=DEFAULT_TIMEOUT,
     direct_url = str(job.get("direct_url") or "").strip()
     description = str(job.get("description") or "")
     title = str(job.get("title") or "")
+    source_name = str(job.get("source") or "")
 
     desc_analysis = analyze_text(description, source="description")
     evidence = list(desc_analysis["evidence"])
@@ -2255,12 +2309,39 @@ def detect_application_method(job, fetch=True, timeout=DEFAULT_TIMEOUT,
     notes = []
     visited = set()
     fetched_count = 0
+    wrapper_urls = set()
+    wrapper_external_target = False
 
     roots = []
     effective = _safe_http_url(direct_url) if direct_url else ""
-    if effective and effective != _safe_http_url(source_url):
-        roots.append(effective)
     safe_source = _safe_http_url(source_url)
+    has_external_target = bool(
+        effective and safe_source and effective != safe_source
+    ) or bool(effective and not safe_source)
+    pattern = pattern_kind(
+        source_name, source_url, effective if has_external_target else ""
+    )
+    direct_status = str(job.get("direct_url_status") or "").strip().lower()
+    if direct_status in (STATUS_EXPIRED, STATUS_REMOVED):
+        note = (
+            "Posting expired; application method not classified"
+            if direct_status == STATUS_EXPIRED
+            else "Posting removed; application method not classified"
+        )
+        return {
+            "method": APPLICATION_METHOD_UNKNOWN,
+            "confidence": 0.0,
+            "scores": {"email": 0.0, "form": 0.0, "mixed": 0.0},
+            "evidence": [],
+            "inspected_urls": [],
+            "fetch_errors": [],
+            "notes": [note],
+            "fingerprint": job_fingerprint(job),
+            "title": title,
+            "source_pattern": pattern,
+        }
+    if effective and effective != safe_source:
+        roots.append(effective)
     if safe_source and safe_source not in roots:
         roots.append(safe_source)
     # Deduplicate unfetchable roots but still record why.
@@ -2310,11 +2391,16 @@ def detect_application_method(job, fetch=True, timeout=DEFAULT_TIMEOUT,
             if item.get("depth", 0) > 0 and not _is_likely_apply_target(
                     safe, safe_source or effective or safe):
                 continue
-            # Once we have decisive page-level evidence, stop following
-            # secondary links (roots already have higher priority).
+            # Once we have decisive page-level evidence from the target
+            # chain, stop following secondary links. Evidence from an
+            # upstream wrapper page (e.g. its decoy on-site form) must not
+            # prevent checking an exposed external apply destination.
             has_strong = any(
                 float(ev.get("weight") or 0) >= 0.52
-                and ev.get("source") == "page" for ev in evidence
+                and ev.get("source") == "page"
+                and (not ev.get("page_url")
+                     or ev.get("page_url") not in wrapper_urls)
+                for ev in evidence
             )
             if item.get("depth", 0) > 0 and has_strong:
                 continue
@@ -2326,6 +2412,10 @@ def detect_application_method(job, fetch=True, timeout=DEFAULT_TIMEOUT,
                 fetch_errors.append(f"{safe}:{result['error']}")
                 continue
             final_url = result.get("final_url") or safe
+            if item.get("depth", 0) == 0 and safe == safe_source:
+                wrapper_urls.add(safe)
+                if final_url == safe or _hostname(final_url) == _hostname(safe):
+                    wrapper_urls.add(final_url)
             if final_url not in inspected_urls:
                 inspected_urls.append(final_url)
             page_analysis = analyze_html(result.get("html") or "", final_url)
@@ -2335,6 +2425,13 @@ def detect_application_method(job, fetch=True, timeout=DEFAULT_TIMEOUT,
             if page_analysis.get("expired"):
                 notes.append(f"Expired/unavailable page: {final_url}")
                 continue
+            if page_analysis.get("js_only"):
+                notes.append(f"JS-only page (no readable HTML): {final_url}")
+            if page_analysis.get("offsite_apply"):
+                notes.append(
+                    "Offsite/platform apply control; external destination "
+                    "not exposed in page HTML"
+                )
             for ev in page_analysis["evidence"]:
                 tagged = dict(ev)
                 tagged["page_url"] = final_url
@@ -2343,6 +2440,12 @@ def detect_application_method(job, fetch=True, timeout=DEFAULT_TIMEOUT,
             # links with meaningful apply context; cap queue growth.
             if item.get("depth", 0) < 2:
                 new_candidates = page_analysis.get("candidates") or []
+                if (item.get("depth", 0) == 0
+                        and safe == safe_source):
+                    for cand in new_candidates:
+                        cand_url = cand.get("url") or ""
+                        if cand_url and _is_external_link(cand_url, final_url):
+                            wrapper_external_target = True
                 for cand in new_candidates[:6]:
                     cand_url = cand.get("url")
                     if not cand_url or cand_url in visited:
@@ -2363,6 +2466,36 @@ def detect_application_method(job, fetch=True, timeout=DEFAULT_TIMEOUT,
         if close_session and own_session is not None:
             own_session.close()
 
+    # Source-pattern filtering:
+    # - When a real external posting target was resolved from an aggregator
+    #   wrapper, classify from the target chain only (plus explicit email/mixed
+    #   instructions in the stored description). Wrapper widgets/links do not
+    #   prove the target method; a JS-only/blocked/expired target stays Unknown.
+    # - Without an external target, the source listing page itself is the
+    #   posting (platform apply, email instructions, or direct ATS page).
+    if has_external_target or wrapper_external_target:
+        target_evidence = [
+            ev for ev in evidence
+            if ev.get("page_url") and ev["page_url"] not in wrapper_urls
+        ]
+        desc_email_mixed = [
+            ev for ev in evidence
+            if not ev.get("page_url")
+            and ev.get("channel") in (APPLICATION_METHOD_EMAIL,
+                                      APPLICATION_METHOD_MIXED)
+        ]
+        # An aggregator listing may itself explicitly instruct applicants to
+        # send their CV/application by email even when an external link/widget
+        # also exists. Keep explicit email/mixed evidence from the wrapper page
+        # while discarding wrapper platform/decoy form evidence.
+        wrapper_email_mixed = [
+            ev for ev in evidence
+            if ev.get("page_url") in wrapper_urls
+            and ev.get("channel") in (APPLICATION_METHOD_EMAIL,
+                                      APPLICATION_METHOD_MIXED)
+        ]
+        evidence = target_evidence + desc_email_mixed + wrapper_email_mixed
+
     evidence = _dedupe_evidence(evidence)
     method, confidence, scores = _decide_method(evidence)
     return {
@@ -2375,6 +2508,7 @@ def detect_application_method(job, fetch=True, timeout=DEFAULT_TIMEOUT,
         "notes": list(dict.fromkeys(notes))[:5],
         "fingerprint": job_fingerprint(job),
         "title": title,
+        "source_pattern": pattern,
     }
 
 
@@ -2427,10 +2561,17 @@ def application_method_tooltip(evidence, method=None, notes=None,
                 [str(x) for x in (fetch_errors or [])]
                 + [str(x) for x in (notes or [])]
             ).lower()
+            if re.search(r"\bremoved\b", trouble):
+                return "Posting removed; method not determined"
             if re.search(r"expired|no longer available", trouble):
                 return "Posting appears expired or unavailable"
+            if re.search(r"offsite|destination not exposed", trouble):
+                return ("Offsite apply controlled by the platform; external "
+                        "link not exposed in public HTML")
+            if re.search(r"js[- ]only|no readable html", trouble):
+                return "Posting page is JS-only/unreadable; method not determined"
             if re.search(r"http_(?:401|403|429|451|999)|challenge|blocked|"
-                         r"rate.?limit|timeout", trouble):
+                         r"rate.?limit|timeout|request_error", trouble):
                 return ("Posting page unavailable (blocked/rate-limited); "
                         "method not determined")
             return "No application method found in posting or links"

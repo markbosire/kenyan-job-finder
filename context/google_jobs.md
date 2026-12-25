@@ -41,3 +41,13 @@ https://www.google.com/search?q={keyword}&ibp=htl;jobs&hl=en
 - Dedup is by `job_id` (docid extracted from template)
 - `check_captcha()` may false-positive on the word "challenge" in normal page content
 - `date_posted` normalized to ISO format (`"2026-07-08"`) via `_relative_to_iso()`
+
+## Link resolution & classification notes (current)
+
+- GoogleJobs rows store synthesized Google search URLs (`...&ibp=htl;jobs&docid=...`); these are never rendered as **Go to posting**.
+- Batch resolver (`maintenance.py --resolve-links`) resolves real posting links via:
+  - exact/fuzzy validated cross-source matches,
+  - handled provider lookups: `via MyJobMag` (then follows `/apply-now/<id>`), `via LinkedIn` (public guest jobs search), `via Jobgether` (`/astroapi/ai/jobs.json`),
+  - apply-context URLs in the description.
+- Posting validation (`posting_validation.py`) rejects expired (`validThrough`/expired text), removed (404/410/not found), blocked/challenge, and title/company-mismatched candidates; rows become `expired`/`removed` or stay unresolved. Search-cooldown is 7 days via `jobs.direct_url_search_checked_at`.
+- Method classification follows source nature (`context/source_patterns.md`): JS-only/unreadable external targets → **Not specified**; wrapper email instructions are preserved; unresolved rows show **Posting link unavailable**.

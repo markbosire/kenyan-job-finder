@@ -309,6 +309,10 @@ def test_resolver_fuzzy_matches_google_to_existing_source(tmp_path, monkeypatch)
         direct_links, "resolve_job_link",
         lambda *a, **kw: (_ for _ in ()).throw(AssertionError("no network")),
     )
+    monkeypatch.setattr(
+        direct_links, "_validate_posting_page",
+        lambda *a, **kw: {"status": "active", "reason": "verified_posting"},
+    )
     stats = direct_links.resolve_database_links(
         db_path, source="GoogleJobs", max_workers=1
     )
@@ -368,6 +372,10 @@ def test_resolver_myjobmag_lookup_and_description_apply_url(tmp_path, monkeypatc
             "status": "resolved",
             "direct_url": "https://britam.taleo.net/careersection/ke/jobdetail.ftl?job=38678",
         },
+    )
+    monkeypatch.setattr(
+        direct_links, "_validate_posting_page",
+        lambda *a, **kw: {"status": "active", "reason": "verified_posting"},
     )
     stats = direct_links.resolve_database_links(
         db_path, source="GoogleJobs", max_workers=1
@@ -447,3 +455,26 @@ def test_unresolved_google_rows_are_retried_even_if_checked_recently(tmp_path, m
     assert stats["checked"] == 1
     assert stats["skipped_cached"] == 0
     assert stats["unresolved"] == 1
+
+def test_resolver_marks_expired_cross_source_candidate(tmp_path, monkeypatch):
+    db_path = _make_db(tmp_path)
+    monkeypatch.setattr(
+        direct_links, "resolve_job_link",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("no network")),
+    )
+    monkeypatch.setattr(
+        direct_links, "_validate_posting_page",
+        lambda *a, **kw: {"status": "expired", "reason": "posting_expired"},
+    )
+    stats = direct_links.resolve_database_links(
+        db_path, source="GoogleJobs", max_workers=1
+    )
+    assert stats["checked"] == 1
+    assert stats["expired"] == 1
+    assert stats["resolved"] == 0
+    conn = sqlite3.connect(db_path)
+    row = conn.execute(
+        "SELECT direct_url, direct_url_status FROM jobs WHERE source='GoogleJobs'"
+    ).fetchone()
+    conn.close()
+    assert row == ("", "expired")

@@ -543,6 +543,11 @@ function renderJobs(jobs){
     const method = methodForJob(j);
     const methodLabel = methodLabelForJob(j);
     const methodTip = j.application_method_tooltip || '';
+    const postingStatusTag = j.direct_url_status === 'expired'
+      ? '<span class="app-tag" data-method="unknown">' + icon('info') + 'Expired</span>'
+      : (j.direct_url_status === 'removed'
+        ? '<span class="app-tag" data-method="unknown">' + icon('info') + 'Removed</span>'
+        : '');
     const moreDetailsHtml = detailHref
       ? '<a class="detail-link" href="' + detailHref + '">' + icon('file') + 'More details</a>'
       : '';
@@ -552,7 +557,7 @@ function renderJobs(jobs){
       '<span class="meta-item' + (date ? '' : ' nodate') + '">' + icon('calendar') + esc(date || 'No date') + '</span>' +
       (j.job_level ? '<span class="meta-item">' + icon('chart') + esc(j.job_level) + '</span>' : '') +
       (j.job_type ? '<span class="meta-item">' + icon('bolt') + esc(j.job_type) + '</span>' : '') +
-      '<span class="app-tag" data-method="' + method + '"' + (methodTip ? ' title="' + esc(methodTip) + '"' : '') + '>' + icon(methodIcon(method)) + esc(methodLabel) + '</span>';
+      '<span class="app-tag" data-method="' + method + '"' + (methodTip ? ' title="' + esc(methodTip) + '"' : '') + '>' + icon(methodIcon(method)) + esc(methodLabel) + '</span>' + postingStatusTag;
     return '<article class="job-row" data-detail-href="' + (detailHref || '') + '">' +
       '<div class="job-top"><div class="job-title">' + titleHtml + '</div>' +
       '<div class="job-source">' + icon('globe') + esc(j.source || 'Unknown') + '</div></div>' +

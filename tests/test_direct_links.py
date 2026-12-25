@@ -210,6 +210,10 @@ def test_google_search_url_borrows_cross_source_direct_link(tmp_path, monkeypatc
         direct_links, "resolve_job_link",
         lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not fetch")),
     )
+    monkeypatch.setattr(
+        direct_links, "_validate_posting_page",
+        lambda *a, **kw: {"status": "active", "reason": "verified_posting"},
+    )
     stats = resolve_database_links(db_path, source="GoogleJobs", max_workers=1)
     assert stats["checked"] == 1
     assert stats["resolved"] == 1
@@ -220,3 +224,194 @@ def test_google_search_url_borrows_cross_source_direct_link(tmp_path, monkeypatc
     ).fetchone()
     conn.close()
     assert row == ("https://ats.example.com/jobs/123", "resolved")
+
+def test_resolve_job_link_flags_expired_and_removed_pages(monkeypatch):
+    pages = {
+        "https://ke.jobiglo.com/job-expired": FakeResponse(
+            200,
+            "<html><body><div>This job is no longer available. "
+            "This job expired on 15/12/2026.</div></body></html>",
+            "https://ke.jobiglo.com/job-expired",
+        ),
+        "https://board.example.com/missing": FakeResponse(
+            404, "not found", "https://board.example.com/missing"
+        ),
+    }
+    monkeypatch.setattr(
+        direct_links, "_fetch",
+        lambda session, url, timeout: pages.get(url),
+    )
+    expired = resolve_job_link("https://ke.jobiglo.com/job-expired")
+    assert expired["status"] == "expired"
+    assert expired["direct_url"] == ""
+    removed = resolve_job_link("https://board.example.com/missing")
+    assert removed["status"] == "removed"
+
+def test_google_unresolved_provider_cooldown_and_force_retry(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "jobs.db")
+    init_db(db_path)
+    conn = sqlite3.connect(db_path)
+    checked_at = "2099-01-01T00:00:00Z"
+    conn.execute(
+        """INSERT INTO jobs (url, title, company, location, source, description,
+                             first_seen, last_seen, direct_url_status,
+                             direct_url_resolved_at, direct_url_search_checked_at)
+           VALUES (?, ?, ?, ?, 'GoogleJobs', ?, '2026-12-20', '2026-12-20',
+                   'unresolved', ?, ?)""",
+        ("https://www.google.com/search?q=cooldown&ibp=htl;jobs&docid=x",
+         "Platform Engineer", "Acme", "via LinkedIn", "desc",
+         "2026-12-20T00:00:00Z", checked_at),
+    )
+    conn.commit()
+    conn.close()
+
+    called = []
+
+    def fake_lookup(title, company="", timeout=10):
+        called.append((title, company))
+        return {"url": "https://www.linkedin.com/jobs/view/123",
+                "title": title, "company": company}
+
+    monkeypatch.setattr(direct_links, "lookup_linkedin_job", fake_lookup)
+    monkeypatch.setattr(
+        direct_links, "_resolve_verified_candidate",
+        lambda *a, **kw: {"direct_url": "https://www.linkedin.com/jobs/view/123",
+                          "status": "resolved", "reason": "verified_posting"},
+    )
+    skipped = resolve_database_links(db_path, source="GoogleJobs", max_workers=1)
+    assert skipped["checked"] == 0
+    assert skipped["skipped_cached"] == 1
+    assert called == []
+
+    forced = resolve_database_links(db_path, source="GoogleJobs", max_workers=1,
+                                    force=True)
+    assert forced["checked"] == 1
+    assert forced["resolved"] == 1
+    assert forced["linkedin_matches"] == 1
+    assert len(called) == 1
+    conn = sqlite3.connect(db_path)
+    row = conn.execute(
+        "SELECT direct_url, direct_url_status FROM jobs WHERE source='GoogleJobs'"
+    ).fetchone()
+    conn.close()
+    assert row == ("https://www.linkedin.com/jobs/view/123", "resolved")
+
+
+def test_source_pattern_registry_for_aggregators_and_ats():
+    import source_patterns as sp
+    assert sp.source_kind("MyJobMag") == sp.MIXED_AGGREGATOR
+    assert sp.source_kind("Jobwebkenya") == sp.EXTERNAL_AGGREGATOR
+    assert sp.source_kind("BrighterMonday") == sp.PLATFORM_AGGREGATOR
+    assert sp.source_kind("JobSpy/Linkedin") == sp.LINKEDIN
+    assert sp.source_kind("GoogleJobs") == sp.GOOGLE_INDEX
+    assert sp.host_kind("https://palladium.csod.com/ux/ats") == sp.ATS_PLATFORM
+    assert sp.pattern_kind(
+        "CorporateStaffing",
+        "https://www.corporatestaffing.co.ke/job/x",
+        "https://palladium.csod.com/ux/ats/careersite/2/home/requisition/1",
+    ) == sp.ATS_PLATFORM
+    assert sp.handled_provider_source("MyJobMag") == "MyJobMag"
+    assert sp.handled_provider_source("Great Kenya Jobs") == ""
+
+def test_google_jobgether_provider_lookup_resolves_live_offer(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "jobs.db")
+    init_db(db_path)
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        """INSERT INTO jobs (url, title, company, location, source, description,
+                             first_seen, last_seen, direct_url_status)
+           VALUES (?, ?, ?, ?, 'GoogleJobs', ?, '2026-12-20', '2026-12-20',
+                   'unresolved')""",
+        ("https://www.google.com/search?q=jg&ibp=htl;jobs&docid=jg",
+         "Senior Software Developer", "Ithemba Recruitment",
+         "Nairobi, Kenya via Jobgether", "desc"),
+    )
+    conn.commit()
+    conn.close()
+
+    calls = []
+
+    def fake_jobgether(title, company="", timeout=10):
+        calls.append((title, company))
+        return {
+            "url": "https://jobgether.com/offer/2-senior-software-developer",
+            "title": "Senior Software Developer",
+            "company": "Ithemba Recruitment",
+            "verified": True,
+        }
+
+    monkeypatch.setattr(direct_links, "lookup_jobgether_job", fake_jobgether)
+    stats = resolve_database_links(db_path, source="GoogleJobs", max_workers=1)
+    assert stats["checked"] == 1
+    assert stats["resolved"] == 1
+    assert stats["jobgether_matches"] == 1
+    assert calls == [("Senior Software Developer", "Ithemba Recruitment")]
+    conn = sqlite3.connect(db_path)
+    row = conn.execute(
+        "SELECT direct_url, direct_url_status, direct_url_search_checked_at "
+        "FROM jobs WHERE source='GoogleJobs'"
+    ).fetchone()
+    conn.close()
+    assert row[0] == "https://jobgether.com/offer/2-senior-software-developer"
+    assert row[1] == "resolved"
+    assert row[2]
+
+def test_resolve_job_link_redirect_to_expired_page_is_expired(monkeypatch):
+    class RedirectExpired:
+        status_code = 200
+        text = ("<html><head><title>Job expired</title></head><body>"
+                "<p>This job has expired and is no longer available.</p>"
+                "</body></html>")
+        url = "https://ats.example.com/jobs/old"
+
+    monkeypatch.setattr(
+        direct_links, "_fetch",
+        lambda session, url, timeout: RedirectExpired(),
+    )
+    result = resolve_job_link("https://board.example.com/out/old")
+    assert result["status"] == "expired"
+    assert result["direct_url"] == ""
+
+def test_verified_candidate_checks_target_even_when_source_is_active(monkeypatch):
+    calls = []
+
+    def fake_validate(url, *args, **kwargs):
+        calls.append(url)
+        if "source.example" in url:
+            return {"status": "active", "reason": "verified_posting"}
+        return {"status": "expired", "reason": "posting_expired"}
+
+    monkeypatch.setattr(direct_links, "_validate_posting_page", fake_validate)
+    result = direct_links._resolve_verified_candidate(
+        "https://ats.example.com/job/9", "Backend Engineer", "Acme",
+        session=object(), timeout=5,
+        source_url="https://source.example/job/9", trust_source=True,
+    )
+    assert result["status"] == "expired"
+    assert result["direct_url"] == ""
+    assert len(calls) == 2
+
+def test_resolve_job_link_rejects_expired_followed_ats_target(monkeypatch):
+    source = "https://www.myjobmag.co.ke/job/frontend-developer-intern-britam"
+    taleo = "https://britam.taleo.net/careersection/ke/jobdetail.ftl?job=38678"
+    pages = {
+        source: FakeResponse(
+            200,
+            f'<html><body><a href="{taleo}">Apply now</a></body></html>',
+            source,
+        ),
+        taleo: FakeResponse(
+            200,
+            '<html><head><title>Britam</title></head><body>'
+            '<form action="unavailablerequisition.ftl">'
+            '<input value="unavaibleRequisitionPage"></form></body></html>',
+            taleo,
+        ),
+    }
+    monkeypatch.setattr(
+        direct_links, "_fetch",
+        lambda session, url, timeout: pages.get(url),
+    )
+    result = resolve_job_link(source)
+    assert result["status"] == "expired"
+    assert result["direct_url"] == ""

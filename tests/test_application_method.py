@@ -177,7 +177,10 @@ def test_html_jsonld_description_apply_link_and_expired_page():
     """
     result = am.analyze_html(html, "https://jobs.workable.com/view/abc")
     assert any(c["url"].startswith("https://apply.workable.com") for c in result["candidates"])
-    assert am._decide_method(result["evidence"])[0] == "form"
+    # JS-only shell: apply URL is only a candidate to follow; no page-level
+    # form/email evidence is fabricated from the shell itself.
+    assert result["js_only"] is True
+    assert am._decide_method(result["evidence"])[0] == "unknown"
 
     expired_html = """
     <html><body><h1>Frontend Developer</h1>
@@ -442,11 +445,15 @@ def test_platform_apply_markers_onsite_offsite_and_modal_noise():
     </body></html>
     """
     offsite = am.analyze_html(offsite_html, "https://www.linkedin.com/jobs/view/456")
-    assert am._decide_method(offsite["evidence"])[0] == "form"
-    assert any(ev["kind"] == "page_platform_offsite_apply"
-               for ev in offsite["evidence"])
-    tip2 = am.application_method_tooltip(offsite["evidence"], "form")
-    assert "LinkedIn" in tip2
+    # Offsite apply points away from the platform; without an exposed external
+    # URL it is Unknown (not assumed an online form).
+    assert offsite["offsite_apply"] is True
+    assert am._decide_method(offsite["evidence"])[0] == "unknown"
+    tip2 = am.application_method_tooltip(
+        [], "unknown",
+        notes=["Offsite/platform apply control; external destination not exposed"],
+    )
+    assert "offsite" in tip2.lower()
 
     # Dismiss/join controls alone must not be treated as an apply channel.
     noise_html = """
@@ -471,3 +478,250 @@ def test_unknown_tooltip_explains_blocked_page():
         [], "unknown", notes=["Expired/unavailable page: https://example.com/job"]
     )
     assert "expired" in expired.lower()
+
+def _fake_fetcher(pages):
+    def fake_fetch(url, timeout=None, session=None):
+        html = pages.get(url)
+        if html is None:
+            return {"error": "http_404", "url": url, "status": 404,
+                    "final_url": url, "html": ""}
+        return {"error": "", "url": url, "status": 200,
+                "final_url": url, "html": html}
+    return fake_fetch
+
+
+def test_external_aggregator_uses_target_and_unknown_if_js_only(monkeypatch):
+    wrapper = "https://www.corporatestaffing.co.ke/job/software-dev/"
+    target = "https://palladium.csod.com/ux/ats/careersite/2/home/requisition/25867"
+    wrapper_html = """
+    <html><body><h1>Software Developer</h1>
+      <p>How to apply: Click here to apply</p>
+      <a href="https://palladium.csod.com/ux/ats/careersite/2/home/requisition/25867">Click here to apply</a>
+      <form><input name="name"><input type="file" name="cv"><button>Apply for Job</button></form>
+    </body></html>
+    """
+    js_shell = (
+        "<html><body><div id='root'>Loading...</div>"
+        "<script src='app.js'></script><script src='vendor.js'></script>"
+        "</body></html>"
+    )
+    monkeypatch.setattr(am, "fetch_page",
+                        _fake_fetcher({wrapper: wrapper_html, target: js_shell}))
+    job = {
+        "source": "CorporateStaffing", "url": wrapper,
+        "title": "Software Developer", "company": "Palladium",
+        "description": "How to apply: Click here to apply",
+        "direct_url": target, "direct_url_status": "resolved",
+    }
+    result = am.detect_application_method(job, fetch=True, session=object())
+    assert result["method"] == "unknown"
+    assert any(ev.get("page_url") == target for ev in result["evidence"]) is False
+    assert any("JS-only" in n for n in result["notes"])
+    tip = am.application_method_tooltip(
+        result["evidence"], result["method"], notes=result["notes"],
+        fetch_errors=result["fetch_errors"],
+    )
+    assert "js-only" in tip.lower() or "unreadable" in tip.lower()
+
+    form_html = """
+    <html><body><h1>Software Developer at Palladium</h1>
+      <form action="/apply"><input name="name"><input type="email" name="email">
+      <input type="file" name="resume"><button>Submit application</button></form>
+    </body></html>
+    """
+    monkeypatch.setattr(am, "fetch_page",
+                        _fake_fetcher({wrapper: wrapper_html, target: form_html}))
+    ok = am.detect_application_method(job, fetch=True, session=object())
+    assert ok["method"] == "form"
+    assert any(ev.get("page_url") == target and ev["kind"] == "page_application_form"
+               for ev in ok["evidence"])
+
+
+def test_platform_aggregator_in_site_apply_is_form(monkeypatch):
+    page = "https://www.brightermonday.co.ke/listings/backend-1"
+    html = """
+    <html><body><h1>Backend Engineer</h1>
+      <a href="/account/login?apply=1">Log In and Apply</a>
+      <p>Build APIs with Python.</p>
+    </body></html>
+    """
+    monkeypatch.setattr(am, "fetch_page", _fake_fetcher({page: html}))
+    job = {
+        "source": "BrighterMonday", "url": page, "title": "Backend Engineer",
+        "company": "Acme", "description": "Build APIs with Python.",
+        "direct_url": "", "direct_url_status": "direct",
+    }
+    result = am.detect_application_method(job, fetch=True, session=object())
+    assert result["method"] == "form"
+    assert any(ev["kind"] == "page_apply_link" for ev in result["evidence"])
+
+
+def test_linkedin_onsite_offsite_and_external_target(monkeypatch):
+    url = "https://www.linkedin.com/jobs/view/123"
+    base_job = {
+        "source": "JobSpy/Linkedin", "url": url, "title": "Backend Engineer",
+        "company": "Acme", "direct_url": "", "direct_url_status": "direct",
+    }
+    onsite_html = """
+    <html><body><h1>Backend Engineer</h1>
+      <button data-tracking-control-name="public_jobs_apply-link-onsite">Apply</button>
+    </body></html>
+    """
+    monkeypatch.setattr(am, "fetch_page", _fake_fetcher({url: onsite_html}))
+    onsite = am.detect_application_method(dict(base_job), fetch=True, session=object())
+    assert onsite["method"] == "form"
+
+    offsite_html = """
+    <html><body><h1>Backend Engineer</h1>
+      <div class="contextual-sign-in-modal"
+           data-impression-id="public_jobs_apply-link-offsite_contextual-sign-in-modal">
+        <button data-modal="job-details-topcard-apply-modal">Apply</button>
+      </div>
+    </body></html>
+    """
+    monkeypatch.setattr(am, "fetch_page", _fake_fetcher({url: offsite_html}))
+    offsite = am.detect_application_method(dict(base_job), fetch=True, session=object())
+    assert offsite["method"] == "unknown"
+    assert any("Offsite" in n for n in offsite["notes"])
+
+    external = "https://ats.example.com/jobs/123"
+    external_html = """
+    <html><body><h1>Backend Engineer at Acme</h1>
+      <form action="/apply"><input name="name"><input type="email" name="email">
+      <input type="file" name="cv"><button>Submit application</button></form>
+    </body></html>
+    """
+    offsite_with_link = offsite_html.replace(
+        "</body>",
+        f"<p>Apply externally: <a href='{external}'>Apply now</a></p></body>",
+    )
+    monkeypatch.setattr(am, "fetch_page",
+                        _fake_fetcher({url: offsite_with_link, external: external_html}))
+    linked = am.detect_application_method(dict(base_job), fetch=True, session=object())
+    assert linked["method"] == "form"
+    assert any(ev.get("page_url") == external for ev in linked["evidence"])
+
+
+def test_direct_ats_js_only_shell_is_unknown(monkeypatch):
+    url = "https://jobs.ashbyhq.com/Acme/abc"
+    shell = (
+        "<html><head><title>Backend Engineer</title></head>"
+        "<body><div id='app'></div><script src='bundle.js'></script>"
+        "<script src='vendor.js'></script></body></html>"
+    )
+    monkeypatch.setattr(am, "fetch_page", _fake_fetcher({url: shell}))
+    job = {
+        "source": "Ashby/M-KOPA", "url": url, "title": "Backend Engineer",
+        "company": "Acme", "description": "Build APIs.", "direct_url": "",
+        "direct_url_status": "direct",
+    }
+    result = am.detect_application_method(job, fetch=True, session=object())
+    assert result["method"] == "unknown"
+    assert any("JS-only" in n for n in result["notes"])
+
+def test_aggregator_listing_with_email_instruction_beats_js_external_target(monkeypatch):
+    wrapper = "https://www.jobwebkenya.com/jobs/email-apply-role"
+    target = "https://jobs.example-ats.com/apply/123"
+    wrapper_html = """
+    <html><body><h1>Accountant at Acme</h1>
+      <p>Interested candidates should send their CV to
+         <a href="mailto:hr@acme.co.ke">hr@acme.co.ke</a> by 30 Dec 2026.</p>
+      <a href="https://jobs.example-ats.com/apply/123">Apply now</a>
+    </body></html>
+    """
+    js_shell = (
+        "<html><body><div id='root'>Loading...</div>"
+        "<script src='app.js'></script></body></html>"
+    )
+    monkeypatch.setattr(
+        am, "fetch_page",
+        _fake_fetcher({wrapper: wrapper_html, target: js_shell}),
+    )
+    job = {
+        "source": "Jobwebkenya", "url": wrapper,
+        "title": "Accountant", "company": "Acme",
+        "description": "Interested candidates should send their CV to hr@acme.co.ke",
+        "direct_url": target, "direct_url_status": "resolved",
+    }
+    result = am.detect_application_method(job, fetch=True, session=object())
+    assert result["method"] == "email"
+    assert any(ev.get("channel") == "email" and ev.get("weight", 0) >= 0.4
+               for ev in result["evidence"])
+
+
+def test_js_only_page_with_jsonld_direct_apply_stays_unknown(monkeypatch):
+    url = "https://jobs.ashbyhq.com/Acme/abc"
+    shell = """
+    <html><head>
+      <script type="application/ld+json">
+      {"@context":"https://schema.org","@type":"JobPosting",
+       "title":"Backend Engineer","directApply":true,
+       "hiringOrganization":{"@type":"Organization","name":"Acme"},
+       "description":"<p>Build APIs with Python.</p>"}
+      </script>
+    </head><body><div id="app"></div><script src="bundle.js"></script></body></html>
+    """
+    monkeypatch.setattr(am, "fetch_page", _fake_fetcher({url: shell}))
+    job = {
+        "source": "Ashby/M-KOPA", "url": url, "title": "Backend Engineer",
+        "company": "Acme", "description": "Build APIs with Python.",
+        "direct_url": "", "direct_url_status": "direct",
+    }
+    result = am.detect_application_method(job, fetch=True, session=object())
+    assert result["method"] == "unknown"
+    assert any("JS-only" in n for n in result["notes"])
+    assert result["source_pattern"] == "ats_platform"
+
+def test_wrapper_decoy_form_ignored_when_external_target_is_js_only(monkeypatch):
+    wrapper = "https://jobwebkenya.com/jobs/software-developer"
+    target = "https://palladium.csod.com/ux/ats/careersite/2/home/requisition/99"
+    wrapper_html = """
+    <html><body><h1>Software Developer at Palladium</h1>
+      <form action="/decoy-apply"><input name="name">
+        <input type="email" name="email"><input type="file" name="cv">
+        <button>Submit application</button></form>
+      <p>Or apply on the employer site:
+        <a href="https://palladium.csod.com/ux/ats/careersite/2/home/requisition/99">Apply now</a>
+      </p>
+    </body></html>
+    """
+    js_shell = (
+        "<html><body><div id='app'></div>"
+        "<script src='bundle.js'></script></body></html>"
+    )
+    monkeypatch.setattr(
+        am, "fetch_page",
+        _fake_fetcher({wrapper: wrapper_html, target: js_shell}),
+    )
+    job = {
+        "source": "Jobwebkenya", "url": wrapper,
+        "title": "Software Developer", "company": "Palladium",
+        "description": "Apply now via the employer site.",
+        "direct_url": "", "direct_url_status": "direct",
+    }
+    result = am.detect_application_method(job, fetch=True, session=object())
+    assert result["method"] == "unknown"
+    assert any("JS-only" in n for n in result["notes"])
+    assert result["source_pattern"] == "external_aggregator"
+
+def test_expired_and_removed_postings_are_not_classified():
+    for status, expected_note in (("expired", "expired"),
+                                  ("removed", "removed")):
+        job = {
+            "source": "Jobwebkenya",
+            "url": "https://jobwebkenya.com/jobs/old-role/",
+            "title": "Old Role", "company": "Acme",
+            "description": "Apply by email to hr@acme.co.ke",
+            "direct_url": "", "direct_url_status": status,
+        }
+        result = am.detect_application_method(job, fetch=False)
+        assert result["method"] == "unknown"
+        assert result["evidence"] == []
+        assert any(expected_note in n for n in result["notes"])
+        tip = am.application_method_tooltip(
+            result["evidence"], result["method"], notes=result["notes"]
+        )
+        if status == "removed":
+            assert "removed" in tip.lower()
+        else:
+            assert "expired" in tip.lower()

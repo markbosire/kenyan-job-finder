@@ -353,3 +353,23 @@ def test_job_detail_hides_unresolved_search_engine_posting_link(client, db_path)
     assert "Posting link unavailable" in html
     assert is_search_results_url(url) is True
     assert is_search_results_url("https://example.com/jobs/1") is False
+
+def test_job_detail_and_api_reflect_expired_posting(client, db_path):
+    register(client)
+    url = "https://example.com/expired-job"
+    insert_job(db_path, url, "Senior Backend Engineer",
+               description="Build APIs.")
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        "UPDATE jobs SET direct_url=?, direct_url_status='expired' WHERE url=?",
+        ("https://example.com/real-posting", url),
+    )
+    conn.commit()
+    conn.close()
+    jobs = {j["url"]: j for j in client.get("/api/jobs").get_json()}
+    assert jobs[url]["direct_url_status"] == "expired"
+    assert jobs[url]["direct_url_usable"] is False
+    detail = client.get("/job?url=" + url).get_data(as_text=True)
+    assert "Posting expired" in detail
+    assert 'id="go-to-posting"' not in detail
+    assert 'id="posting-unavailable"' in detail

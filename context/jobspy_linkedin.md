@@ -44,3 +44,7 @@ scrape_jobs(
 - LinkedIn may rate-limit — offset requests may return fewer than 30
 - `hours_old` parameter (derived from `--days` flag) filters at the API level — only jobs within N hours are returned
 - `date_posted` comes in ISO format from LinkedIn API — no conversion needed
+
+## Method classification note (current)
+
+The source pattern is `linkedin`: onsite/Easy Apply controls → **Online form** (posting link is the LinkedIn job); offsite apply controls → follow any exposed external link and classify from readable target HTML, while hidden/JS-only/unreadable destinations → **Not specified**. See `context/source_patterns.md`.

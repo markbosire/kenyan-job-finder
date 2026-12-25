@@ -239,12 +239,20 @@ def jobs():
         evidence = analysis.get("evidence") or []
         method = analysis.get("method") or "unknown"
         job = dict(raw_job)
+        api_status = raw_job.get("direct_url_status") or ""
+        api_posting_url = raw_job["direct_url"] or raw_job["url"]
+        api_can_open = bool(
+            api_posting_url.startswith(("http://", "https://"))
+            and not is_search_results_url(api_posting_url)
+            and api_status not in ("expired", "removed")
+        )
         job.update({
-            "direct_url": raw_job["direct_url"] or raw_job["url"],
+            "direct_url": api_posting_url,
             "direct_url_resolved": bool(
                 raw_job["direct_url"]
                 and raw_job["direct_url"] != raw_job["url"]
             ),
+            "direct_url_usable": api_can_open,
             "job_level": "",
             "job_type": "",
             "application_method": method,
@@ -450,14 +458,23 @@ def job_detail():
     evidence = analysis.get("evidence") or []
     method = analysis.get("method") or "unknown"
     posting_url = raw_job["direct_url"] or raw_job["url"]
+    direct_status = raw_job.get("direct_url_status") or ""
     can_open_posting = bool(
         posting_url.startswith(("http://", "https://"))
         and not is_search_results_url(posting_url)
+        and direct_status not in ("expired", "removed")
     )
+    if direct_status == "expired":
+        posting_unavailable_label = "Posting expired"
+    elif direct_status == "removed":
+        posting_unavailable_label = "Posting removed"
+    else:
+        posting_unavailable_label = "Posting link unavailable"
     job = dict(raw_job)
     job.update({
         "direct_url": posting_url,
         "can_open_posting": can_open_posting,
+        "posting_unavailable_label": posting_unavailable_label,
         "job_level": "",
         "job_type": "",
         "application_method": method,
@@ -482,6 +499,7 @@ def job_detail():
         existing=_existing_payload(doc),
         candidate=CANDIDATE_PROFILE,
         can_open_posting=can_open_posting,
+        posting_unavailable_label=posting_unavailable_label,
     )
 
 
