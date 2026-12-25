@@ -3,164 +3,258 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Kenyan Job Finder</title>
+<title>Wueh! — Jobs</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500&family=Inter:wght@400;500&family=PT+Mono&display=swap" rel="stylesheet">
 <style>
-  :root{--paper:#E9EBEE;--line:#D6DCE3;--line-strong:#9AA7B4;--ink:#12181F;--ink-soft:#5B6773;--green:#15803D;--green-soft:#DCF3E3;--red:#B0413E;--slate:#5C6B7A;}
+  :root{--paper:#ECEFEC;--line:#D9E0DB;--line-strong:#9FADA4;--ink:#12181F;--ink-soft:#57675F;--icon:#3E4A44;--green:#15803D;--green-soft:#DCF3E3;--red:#B0413E;--red-ink:#8E2A27;--red-soft:#F6E8E7;--slate:#5C6B7A;}
   *{box-sizing:border-box;margin:0;padding:0;}
-  body{background:var(--paper);color:var(--ink);font-family:'Inter',sans-serif;padding:64px 24px 120px;}
-  .page{max-width:900px;margin:0 auto;}
+  body{background:var(--paper);color:var(--ink);font-family:'Inter',sans-serif;padding:0 0 100px;}
+  .page{max-width:1240px;margin:0 auto;padding:32px 24px 0;}
   .frame{border:1px solid var(--line);margin-bottom:-1px;background:#fff;}
-  .frame-head{border-bottom:1px solid var(--line);padding:10px 0;text-align:center;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--ink-soft);}
-  .section-gap{height:36px;}
-  .brand{padding:46px 40px 40px;text-align:center;}
-  .brand small{display:block;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.15em;color:var(--green);text-transform:uppercase;margin-bottom:14px;}
-  .brand h1{font-family:'IBM Plex Sans',sans-serif;font-weight:500;font-size:36px;line-height:1.1;}
-  .brand p{font-family:'PT Mono',monospace;font-size:13px;color:var(--ink-soft);margin-top:16px;letter-spacing:0.01em;}
-  .stats{display:grid;grid-template-columns:repeat(4,1fr);}
-  .stat{padding:34px 28px;border-right:1px solid var(--line);}
-  .stat:last-child{border-right:none;}
-  .stat .label{font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--green);margin-bottom:14px;}
-  .stat .value{font-family:'IBM Plex Sans',sans-serif;font-weight:500;font-size:32px;color:var(--ink);}
-  .stat .value.small{font-size:20px;}
-  .stat .value.gap{color:var(--slate);font-size:17px;font-family:'PT Mono',monospace;}
-  .src-meta{display:flex;justify-content:space-between;align-items:baseline;padding:30px 50px 0;}
-  .src-meta h2{font-family:'IBM Plex Sans',sans-serif;font-weight:500;font-size:18px;}
-  .src-meta .count{font-family:'PT Mono',monospace;font-size:12px;color:var(--ink-soft);}
-  .bars{padding:22px 50px 8px;}
-  .bar-row{display:flex;align-items:center;gap:16px;padding:9px 0;border-bottom:1px solid var(--line);}
-  .bar-row:last-child{border-bottom:none;}
-  .bar-row .name{flex:0 0 190px;font-family:'IBM Plex Sans',sans-serif;font-size:13.5px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-  .bar-track{flex:1;background:#EAEDF1;border:1px solid var(--line);border-radius:3px;height:16px;}
-  .bar-fill{height:100%;background:var(--green);border-radius:2px;}
-  .bar-row .count{flex:0 0 34px;text-align:right;font-family:'PT Mono',monospace;font-size:12.5px;color:var(--ink-soft);}
-  .bar-row.other .bar-fill{background:var(--ink-soft);}
-  .pagination{display:flex;align-items:center;justify-content:space-between;padding:18px 50px 34px;}
-  .page-info{font-family:'PT Mono',monospace;font-size:11.5px;color:var(--ink-soft);letter-spacing:0.02em;}
-  .page-controls{display:flex;align-items:center;gap:6px;}
-  .page-btn{background:#fff;border:1px solid var(--line-strong);border-radius:6px;font-family:'PT Mono',monospace;font-size:11.5px;color:var(--ink);width:30px;height:30px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;}
-  .page-btn:hover:not(:disabled){background:var(--green-soft);border-color:var(--green);color:var(--green);}
-  .page-btn:disabled{opacity:0.35;cursor:default;}
-  .page-btn.nav svg{width:9px;height:9px;stroke:currentColor;}
-  .page-btn.active{background:var(--green);border-color:var(--green);color:#fff;}
+  .frame-head{display:flex;justify-content:center;align-items:center;gap:8px;border-bottom:1px solid var(--line);padding:12px 16px;text-align:center;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--ink-soft);}
+  .ic{width:14px;height:14px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;vertical-align:-2px;}
+
+  .navbar{position:sticky;top:0;z-index:50;background:#fff;border-bottom:1px solid var(--line);}
+  .nav-inner{max-width:1240px;margin:0 auto;padding:0 24px;min-height:58px;display:flex;align-items:stretch;gap:0;}
+  .nav-brand{display:flex;align-items:center;padding-right:22px;border-right:1px solid var(--line);font-family:'IBM Plex Sans',sans-serif;font-weight:500;font-size:17px;color:var(--ink);text-decoration:none;letter-spacing:-0.01em;white-space:nowrap;flex:0 0 auto;}
+  .nav-brand:hover{color:var(--green);}
+  .nav-brand:focus-visible{outline:2px solid var(--green);outline-offset:-2px;}
+  .nav-links{display:flex;align-items:stretch;gap:0;}
+  .nav-item{display:inline-flex;align-items:center;gap:8px;padding:0 18px;border-right:1px solid var(--line);font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--ink-soft);text-decoration:none;white-space:nowrap;background:transparent;}
+  a.nav-item:hover{background:#F4F6F8;color:var(--ink);}
+  .nav-item.active{color:var(--green);background:var(--green-soft);}
+  .nav-item:focus-visible{outline:2px solid var(--green);outline-offset:-2px;}
+  .nav-item.disabled{color:var(--line-strong);cursor:not-allowed;pointer-events:none;}
+  .nav-account{margin-left:auto;display:flex;align-items:stretch;min-width:0;border-left:1px solid var(--line);}
+  .nav-user{display:block;min-width:0;max-width:320px;padding:0 16px;line-height:58px;border-right:1px solid var(--line);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:'PT Mono',monospace;font-size:10.5px;letter-spacing:0.02em;color:var(--ink-soft);}
+  .nav-user .ic{margin-right:7px;}
+  #account-name{color:var(--ink);}
+  #account-email{color:var(--ink-soft);margin-left:4px;}
+  .logout-btn{flex:0 0 auto;display:inline-flex;align-items:center;gap:8px;border:none;border-radius:0;background:#fff;padding:0 18px;font-family:'PT Mono',monospace;font-size:10.5px;letter-spacing:0.08em;text-transform:uppercase;color:var(--ink-soft);cursor:pointer;}
+  .logout-btn:hover:not(:disabled){background:#F4F6F8;color:var(--ink);}
+  .logout-btn:focus-visible{outline:2px solid var(--green);outline-offset:-2px;}
+  .logout-btn:disabled{opacity:0.5;cursor:default;}
+  @media(max-width:700px){
+    .nav-inner{padding:0 14px;min-height:52px;flex-wrap:wrap;}
+    .nav-brand{flex:1 1 auto;font-size:15px;padding-right:12px;min-height:48px;}
+    .nav-account{margin-left:0;border-left:none;}
+    .nav-user{max-width:132px;padding:0 10px;line-height:52px;font-size:9.5px;}
+    .nav-user .ic{display:none;}
+    #account-email{display:none;}
+    .logout-btn{padding:0 12px;font-size:10px;gap:6px;}
+    .nav-links{order:3;width:calc(100% + 28px);border-top:1px solid var(--line);margin:0 -14px;}
+    .nav-item{flex:1;justify-content:center;padding:12px 8px;border-right:none;border-left:1px solid var(--line);gap:6px;}
+    .nav-item:first-child{border-left:none;}
+  }
+
   .tabs{display:flex;}
-  .tab{flex:1;font-family:'PT Mono',monospace;font-size:12px;letter-spacing:0.03em;padding:18px 20px;color:var(--ink-soft);text-align:center;border-right:1px solid var(--line);cursor:pointer;}
+  .tab{flex:1;display:flex;align-items:center;justify-content:center;gap:8px;font-family:'PT Mono',monospace;font-size:12px;letter-spacing:0.03em;padding:18px 20px;color:var(--ink-soft);text-align:center;border-right:1px solid var(--line);cursor:pointer;background:#fff;border-top:0;border-bottom:0;border-left:0;user-select:none;}
   .tab:last-child{border-right:none;}
-  .tab .n{color:var(--ink-soft);}
+  .tab:hover{background:#F4F6F8;color:var(--ink);}
+  .tab:focus-visible{outline:2px solid var(--green);outline-offset:-2px;}
+  .tab .n{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:20px;padding:0 6px;border-radius:10px;font-size:11px;background:#EBEFEC;color:var(--ink-soft);}
+  .tab[data-tab="applied"] .n{background:var(--green-soft);color:var(--green);}
+  .tab[data-tab="ignored"] .n{background:#EBEFEC;color:var(--ink-soft);}
   .tab.active{color:var(--green);background:var(--green-soft);}
-  .tab.active .n{color:var(--green);}
-  .filters{display:grid;grid-template-columns:1fr 1fr;}
-  .field{padding:24px 32px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);}
-  .field:nth-child(2n){border-right:none;}
-  .filters .field:last-child,.filters .field:nth-last-child(2){border-bottom:none;}
-  .field label{display:block;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--green);margin-bottom:10px;}
-  .field input,.field select{width:100%;border:1px solid var(--line);border-radius:5px;padding:10px 13px;font-family:'IBM Plex Sans',sans-serif;font-size:13.5px;color:var(--ink);background:#fff;}
+  .tab.active .n{background:var(--green);color:#fff;}
+  .tab.active[data-tab="ignored"]{background:#E6EAE7;color:var(--ink);}
+  .tab.active[data-tab="ignored"] .n{background:var(--slate);color:#fff;}
+
+  .filters{display:grid;grid-template-columns:repeat(3,1fr);}
+  .field{padding:24px 28px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);min-width:0;}
+  .field:nth-child(3n){border-right:none;}
+  .field:nth-last-child(-n+3){border-bottom:none;}
+  .field label{display:flex;align-items:center;gap:8px;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--green);margin-bottom:10px;}
+  .field input,.field select{width:100%;border:1px solid var(--line);border-radius:5px;padding:10px 13px;font-family:'IBM Plex Sans',sans-serif;font-size:13.5px;color:var(--ink);background:#fff;height:42px;}
+  .field select{cursor:pointer;}
   .field input::placeholder{color:#A4ABB3;}
-  .loc-row{display:flex;gap:12px;align-items:center;}
-  .loc-row input{flex:1;}
-  .shown-pill{flex:0 0 auto;font-family:'PT Mono',monospace;font-size:11.5px;color:var(--ink-soft);border:1px solid var(--line);border-radius:5px;padding:10px 13px;white-space:nowrap;}
+  .field input:hover,.field select:hover{border-color:var(--line-strong);}
+  .field input:focus,.field select:focus{outline:none;border-color:var(--green);box-shadow:0 0 0 3px rgba(21,128,61,0.14);}
+  .field-actions-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+  .shown-pill{display:inline-flex;align-items:center;gap:8px;height:42px;flex:0 0 auto;font-family:'PT Mono',monospace;font-size:11.5px;color:var(--ink-soft);border:1px solid var(--line);border-radius:5px;padding:0 13px;white-space:nowrap;background:#F8FAF9;}
+  .clear-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:42px;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.02em;padding:7px 14px;border-radius:5px;background:#fff;color:var(--ink);border:1px solid var(--line-strong);cursor:pointer;white-space:nowrap;}
+  .clear-btn:hover:not(:disabled){border-color:var(--green);color:var(--green);}
+  .clear-btn:focus-visible{outline:2px solid var(--green);outline-offset:2px;}
+  .clear-btn:disabled{opacity:0.4;cursor:default;}
+
+  .remembered{border-top:1px solid var(--line);padding:16px 28px 18px;background:#FBFCFB;}
+  .remembered[hidden]{display:none;}
+  .remembered-title{display:flex;align-items:center;gap:8px;font-family:'PT Mono',monospace;font-size:10.5px;letter-spacing:0.08em;text-transform:uppercase;color:var(--ink-soft);margin-bottom:10px;}
+  .remembered-list{display:flex;flex-wrap:wrap;gap:8px;}
+  .rem-chip{display:inline-flex;align-items:stretch;border:1px solid var(--line);border-radius:999px;background:#fff;overflow:hidden;max-width:100%;}
+  .rem-chip:hover{border-color:var(--green);}
+  .rem-apply{border:none;background:transparent;font-family:'PT Mono',monospace;font-size:10.5px;letter-spacing:0.02em;color:var(--ink-soft);padding:7px 6px 7px 12px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:340px;}
+  .rem-apply:hover{color:var(--green);}
+  .rem-remove{border:none;border-left:1px solid var(--line);background:transparent;color:var(--line-strong);font-family:'IBM Plex Sans',sans-serif;font-size:14px;line-height:1;padding:0 9px;cursor:pointer;}
+  .rem-remove:hover{color:var(--red);background:var(--red-soft);}
+  .rem-apply:focus-visible,.rem-remove:focus-visible{outline:2px solid var(--green);outline-offset:-2px;}
+
   .job-list{padding:0;background:#fff;}
-  .job-row{padding:26px 44px;border-bottom:1px solid var(--line);}
+  .job-row{padding:28px 44px;border-bottom:1px solid var(--line);transition:background-color 0.15s ease;}
+  .job-row:hover{background:#FAFCFB;}
   .job-row:last-child{border-bottom:none;}
   .job-top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;}
-  .job-title{font-family:'IBM Plex Sans',sans-serif;font-weight:500;font-size:16px;color:var(--ink);}
-  .job-source{font-family:'PT Mono',monospace;font-size:10.5px;color:var(--ink-soft);letter-spacing:0.03em;white-space:nowrap;padding-top:3px;}
-  .job-meta{font-family:'PT Mono',monospace;font-size:12px;color:var(--ink-soft);margin-top:8px;}
-  .job-desc{font-family:'IBM Plex Sans',sans-serif;font-size:13px;line-height:1.65;color:var(--ink-soft);margin-top:12px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
-  .job-bottom{display:flex;justify-content:space-between;align-items:center;margin-top:18px;}
-  .job-date{font-family:'PT Mono',monospace;font-size:11.5px;color:var(--ink-soft);display:flex;align-items:center;gap:16px;}
-  .job-date a{color:var(--green);text-decoration:none;font-weight:600;}
-  .job-date .nodate{color:#B8BEC5;}
-  .job-actions{display:flex;gap:8px;}
-  .toggle-btn{font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.02em;padding:7px 14px;border-radius:5px;cursor:pointer;background:#EEF0F2;color:var(--ink-soft);border:1px solid var(--line-strong);}
-  .toggle-btn:hover{border-color:var(--ink);color:var(--ink);background:#E4E7EA;}
-  .toggle-btn.on{background:var(--ink);color:#fff;border-color:var(--ink);}
-  .empty{text-align:center;padding:60px 20px;font-family:'IBM Plex Sans',sans-serif;color:var(--ink-soft);}
-  .empty .big{font-size:20px;margin-bottom:8px;}
-  @media(max-width:700px){
-    .stats{grid-template-columns:repeat(2,1fr);}
-    .stat:nth-child(2){border-right:none;}
-    .stat:nth-child(1),.stat:nth-child(2){border-bottom:1px solid var(--line);}
-    .filters{grid-template-columns:1fr;}
-    .field{border-right:none;}
-    .job-top{flex-direction:column;}
-    .job-row{padding:22px 24px;}
-    .brand h1{font-size:26px;}
-    .bar-row .name{flex-basis:130px;}
+  .job-title{font-family:'IBM Plex Sans',sans-serif;font-weight:500;font-size:16px;color:var(--ink);line-height:1.4;}
+  .job-title a{color:var(--ink);text-decoration:none;border-bottom:1px solid transparent;}
+  .job-title a:hover{color:var(--green);border-bottom-color:var(--green);}
+  .job-title a:focus-visible{outline:2px solid var(--green);outline-offset:3px;border-radius:2px;}
+  .job-source{display:inline-flex;align-items:center;gap:6px;font-family:'PT Mono',monospace;font-size:10.5px;color:var(--ink-soft);letter-spacing:0.03em;white-space:nowrap;padding-top:3px;}
+  .job-source .ic{color:var(--icon);}
+  .job-meta{display:flex;flex-wrap:wrap;gap:6px 18px;font-family:'PT Mono',monospace;font-size:11.5px;color:var(--ink-soft);margin-top:10px;}
+  .meta-item{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow-wrap:anywhere;}
+  .meta-item .ic{color:var(--icon);}
+  .meta-item.nodate,.meta-item.nodate .ic{color:#A4ABB3;}
+  .job-desc{font-family:'IBM Plex Sans',sans-serif;font-size:13px;line-height:1.7;color:var(--ink-soft);margin-top:14px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+  .job-bottom{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;margin-top:20px;}
+  .job-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+  .detail-link{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.02em;padding:7px 14px;border-radius:5px;background:var(--green-soft);color:var(--green);border:1px solid var(--green);text-decoration:none;white-space:nowrap;}
+  .detail-link:hover{background:var(--green);color:#fff;}
+  .detail-link:focus-visible{outline:2px solid var(--green);outline-offset:2px;}
+  .open-link{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.02em;padding:7px 14px;border-radius:5px;background:#fff;color:var(--ink);border:1px solid var(--line-strong);text-decoration:none;white-space:nowrap;cursor:pointer;}
+  .open-link:hover{border-color:var(--green);color:var(--green);}
+  .open-link:focus-visible{outline:2px solid var(--green);outline-offset:2px;}
+  .open-link.off{color:var(--line-strong);border-style:dashed;cursor:default;pointer-events:none;}
+  .open-link[data-dest]::after{content:attr(data-dest);position:absolute;left:0;bottom:calc(100% + 8px);z-index:40;display:block;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:6px 9px;border-radius:4px;background:var(--ink);color:#fff;font-family:'PT Mono',monospace;font-size:10px;font-weight:400;letter-spacing:0.02em;line-height:1.35;opacity:0;visibility:hidden;transform:translateY(2px);transition:opacity 0.12s ease,transform 0.12s ease,visibility 0.12s;pointer-events:none;box-shadow:0 4px 12px rgba(18,24,31,0.16);}
+  .open-link[data-dest]:hover::after,.open-link[data-dest]:focus-visible::after{opacity:1;visibility:visible;transform:translateY(0);}
+  .status-group{display:inline-flex;}
+  .toggle-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.02em;padding:7px 14px;cursor:pointer;background:#fff;color:var(--ink-soft);border:1px solid var(--line-strong);}
+  .status-group .toggle-btn{border-radius:0;}
+  .status-group .toggle-btn:first-child{border-radius:5px 0 0 5px;}
+  .status-group .toggle-btn:last-child{border-radius:0 5px 5px 0;margin-left:-1px;}
+  .toggle-btn:hover{border-color:var(--ink);color:var(--ink);background:#F4F6F8;}
+  .toggle-btn:focus-visible{outline:2px solid var(--green);outline-offset:2px;z-index:1;}
+  .status-group .applied-btn.on{background:var(--green);border-color:var(--green);color:#fff;}
+  .status-group .ignore-btn.on{background:var(--slate);border-color:var(--slate);color:#fff;}
+  .empty{display:flex;flex-direction:column;align-items:center;text-align:center;padding:64px 20px;font-family:'IBM Plex Sans',sans-serif;color:var(--ink-soft);}
+  .empty>.ic{width:28px;height:28px;margin-bottom:12px;}
+  .empty .big{font-size:18px;font-weight:500;color:var(--ink);margin-bottom:8px;}
+  .empty p{font-family:'PT Mono',monospace;font-size:11px;line-height:1.7;}
+
+  @media(max-width:900px){
+    .filters{grid-template-columns:repeat(2,1fr);}
+    .field:nth-child(3n){border-right:1px solid var(--line);}
+    .field:nth-child(2n){border-right:none;}
+    .field:nth-last-child(-n+3){border-bottom:1px solid var(--line);}
+    .field:nth-last-child(-n+2){border-bottom:none;}
   }
+  @media(max-width:700px){
+    body{padding:0 0 84px;}
+    .frame-head{padding:11px 14px;}
+    .tabs .tab{padding:14px 4px;font-size:10px;gap:4px;white-space:nowrap;min-width:0;}
+    .tab .ic{display:none;}
+    .tab .n{min-width:18px;height:18px;font-size:9.5px;padding:0 4px;}
+    .filters{grid-template-columns:1fr;}
+    .field{padding:20px 18px;border-right:none;}
+    .field:nth-child(2n){border-right:none;}
+    .field:nth-last-child(-n+2){border-bottom:1px solid var(--line);}
+    .field:last-child{border-bottom:none;}
+    .remembered{padding:14px 18px 16px;}
+    .rem-apply{max-width:210px;}
+    .job-top{flex-direction:column;gap:8px;}
+    .job-row{padding:22px 20px;}
+    .job-bottom{flex-direction:column;align-items:stretch;gap:12px;}
+    .job-actions{display:flex;flex-wrap:nowrap;}
+    .job-actions>*{flex:1;}
+    .status-group{display:flex;flex-wrap:nowrap;}
+    .status-group>*{flex:1;}
+    .detail-link,.open-link,.toggle-btn{min-height:42px;}
+  }
+  @media(max-width:700px){.page{padding:24px 14px 0;}}
 </style>
 </head>
 <body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+  <symbol id="i-briefcase" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 13h18"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+  <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></symbol>
+  <symbol id="i-feed" viewBox="0 0 24 24"><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 11h18"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-kanban" viewBox="0 0 24 24"><path d="M5 4v12M12 4v7M19 4v16"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4-2v-4z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></symbol>
+  <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 22 12a17 17 0 0 1-2.2 3M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 4.4-1M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M19 10c0 5-7 11-7 11s-7-6-7-11a7 7 0 0 1 14 0z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+  <symbol id="i-building" viewBox="0 0 24 24"><path d="M5 21V4a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v17M16 9h3a1 1 0 0 1 1 1v11M3 21h18M9 7h3M9 11h3M9 15h3"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8M8 17h5"/></symbol>
+  <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M11 3l1.8 4.7L17.5 9.5l-4.7 1.8L11 16l-1.8-4.7L4.5 9.5l4.7-1.8zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+  <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3l10 18H2zM12 10v5M12 18h.01"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></symbol>
+  <symbol id="i-clock-arrow" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/></symbol>
+</svg>
+<header class="navbar">
+  <div class="nav-inner">
+    <a class="nav-brand" href="/">Wueh!</a>
+    <nav class="nav-links" aria-label="Main navigation">
+      <a class="nav-item active" href="/"><svg class="ic" aria-hidden="true"><use href="#i-briefcase"/></svg>Jobs</a>
+      <a class="nav-item" href="/sources"><svg class="ic" aria-hidden="true"><use href="#i-layers"/></svg>Sources</a>
+      <a class="nav-item" href="/profile"><svg class="ic" aria-hidden="true"><use href="#i-user"/></svg>Profile</a>
+    </nav>
+    <div class="nav-account">
+      <span class="nav-user"><svg class="ic" aria-hidden="true"><use href="#i-user"/></svg><span id="account-name">…</span></span>
+      <button type="button" id="logout-btn" class="logout-btn"><svg class="ic" aria-hidden="true"><use href="#i-logout"/></svg>Logout</button>
+    </div>
+  </div>
+</header>
 <div class="page">
 
   <div class="frame">
-    <div class="frame-head">Kenyan Job Finder — live feed</div>
-    <div class="brand">
-      <small>Kenya market</small>
-      <h1>Kenyan Job Finder</h1>
-      <p id="header-sub">Loading...</p>
+    <div class="frame-head"><svg class="ic" aria-hidden="true"><use href="#i-kanban"/></svg>Job tracker — application pipeline</div>
+    <div class="tabs" id="tab-bar" role="tablist" aria-label="Job status">
+      <button type="button" class="tab active" data-tab="all" role="tab" aria-selected="true"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg>All Jobs <span class="n" id="count-all">0</span></button>
+      <button type="button" class="tab" data-tab="applied" role="tab" aria-selected="false"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>Applied Jobs <span class="n" id="count-applied">0</span></button>
+      <button type="button" class="tab" data-tab="ignored" role="tab" aria-selected="false"><svg class="ic" aria-hidden="true"><use href="#i-eye-off"/></svg>Ignored Jobs <span class="n" id="count-ignored">0</span></button>
     </div>
   </div>
 
   <div class="frame">
-    <div class="frame-head">Overview</div>
-    <div class="stats">
-      <div class="stat"><div class="label">Total jobs</div><div class="value" id="total-count">—</div></div>
-      <div class="stat"><div class="label">Sources</div><div class="value" id="source-count">—</div></div>
-      <div class="stat"><div class="label">Earliest</div><div class="value small" id="date-earliest">—</div></div>
-      <div class="stat"><div class="label">Latest</div><div class="value gap" id="date-latest">—</div></div>
-    </div>
-  </div>
-
-  <div class="frame">
-    <div class="frame-head">Jobs per source</div>
-    <div class="src-meta">
-      <h2>Top sources by volume</h2>
-      <div class="count" id="source-meta-count"></div>
-    </div>
-    <div class="bars" id="bar-list"></div>
-    <div class="pagination">
-      <div class="page-info" id="pageInfo"></div>
-      <div class="page-controls" id="pageControls"></div>
-    </div>
-  </div>
-
-  <div class="section-gap"></div>
-
-  <div class="frame">
-    <div class="frame-head">Job tracker — application pipeline</div>
-    <div class="tabs" id="tab-bar">
-      <div class="tab active" data-tab="all">All Jobs <span class="n" id="count-all"></span></div>
-      <div class="tab" data-tab="applied">Applied <span class="n" id="count-applied"></span></div>
-      <div class="tab" data-tab="ignored">Ignored <span class="n" id="count-ignored"></span></div>
-    </div>
-  </div>
-
-  <div class="frame">
-    <div class="frame-head">Refine results</div>
+    <div class="frame-head"><svg class="ic" aria-hidden="true"><use href="#i-filter"/></svg>Refine results</div>
     <div class="filters">
       <div class="field">
-        <label>Search</label>
-        <input type="text" id="search-input" placeholder="Title, company, keyword...">
+        <label for="search-input"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>Search</label>
+        <input type="text" id="search-input" placeholder="Title, company, keyword..." autocomplete="off">
       </div>
       <div class="field">
-        <label>Source</label>
+        <label for="source-filter"><svg class="ic" aria-hidden="true"><use href="#i-globe"/></svg>Source</label>
         <select id="source-filter"><option value="all">All sources</option></select>
       </div>
       <div class="field">
-        <label>Location</label>
-        <div class="loc-row">
-          <input type="text" id="location-filter" placeholder="Nairobi, remote...">
-          <div class="shown-pill" id="filter-count">0 shown</div>
+        <label for="location-filter"><svg class="ic" aria-hidden="true"><use href="#i-pin"/></svg>Location</label>
+        <input type="text" id="location-filter" placeholder="Nairobi, remote..." autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="level-filter"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg>Job level</label>
+        <select id="level-filter"><option value="">All levels</option></select>
+      </div>
+      <div class="field">
+        <label for="type-filter"><svg class="ic" aria-hidden="true"><use href="#i-bolt"/></svg>Job type</label>
+        <select id="type-filter"><option value="">All types</option></select>
+      </div>
+      <div class="field field-actions">
+        <label>Matching jobs</label>
+        <div class="field-actions-row">
+          <div class="shown-pill"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg><span id="filter-count" aria-live="polite">0 shown</span></div>
+          <button type="button" class="clear-btn" id="clear-btn" disabled><svg class="ic" aria-hidden="true"><use href="#i-reset"/></svg>Clear filters</button>
         </div>
       </div>
-      <div class="field"></div>
+    </div>
+    <div class="remembered" id="remembered-wrap" hidden>
+      <div class="remembered-title"><svg class="ic" aria-hidden="true"><use href="#i-clock-arrow"/></svg>Remembered searches</div>
+      <div class="remembered-list" id="remembered-list"></div>
     </div>
   </div>
 
   <div class="frame">
-    <div class="frame-head">Results</div>
+    <div class="frame-head"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg>Results</div>
     <div class="job-list" id="job-list"></div>
   </div>
 
@@ -168,176 +262,470 @@
 
 <script>
 const API_BASE = '';
-let JOBS = [];
-let currentTab = 'all';
 const PAGE_SIZE = 10;
-let currentPage = 1;
-let sourceData = [];
+const LEVEL_ORDER = ['Internship','Entry level','Junior','Mid level','Senior','Lead / Principal','Manager','Director / Executive'];
+const TYPE_ORDER = ['Backend','Frontend','Full Stack','Mobile','DevOps / Cloud','Data','AI / ML','QA / Testing','Security','IT Support','Design / UX','Product / Project','Software Engineering','Other'];
+const DEFAULT_STATE = { tab: 'all', q: '', source: 'all', location: '', level: '', type: '' };
+const STORAGE_PREFIX = 'wueh.jobs.filters.';
 
-function makeBarRow(name, count, maxCount){
-  const row = document.createElement('div');
-  row.className = 'bar-row' + (count <= 8 ? ' other' : '');
-  const pct = Math.max((count / maxCount * 100), 2).toFixed(1);
-  row.innerHTML =
-    '<div class="name">' + name + '</div>' +
-    '<div class="bar-track"><div class="bar-fill" style="width:' + pct + '%"></div></div>' +
-    '<div class="count">' + count + '</div>';
-  return row;
+let JOBS = [];
+let savedSearches = [];
+let state = Object.assign({}, DEFAULT_STATE);
+let currentUserKey = 'default';
+let rememberTimer = null;
+
+const searchInput = document.getElementById('search-input');
+const sourceFilter = document.getElementById('source-filter');
+const locationFilter = document.getElementById('location-filter');
+const levelFilter = document.getElementById('level-filter');
+const typeFilter = document.getElementById('type-filter');
+const filterCount = document.getElementById('filter-count');
+const clearBtn = document.getElementById('clear-btn');
+const tabBar = document.getElementById('tab-bar');
+const jobList = document.getElementById('job-list');
+const rememberedWrap = document.getElementById('remembered-wrap');
+const rememberedList = document.getElementById('remembered-list');
+
+function esc(value){
+  return String(value == null ? '' : value).replace(/[&<>"']/g, function(c){
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
 }
 
-function renderSourcePage(page){
-  currentPage = page;
-  const container = document.getElementById('bar-list');
-  container.innerHTML = '';
-  const totalPages = Math.ceil(sourceData.length / PAGE_SIZE);
-  const start = (page - 1) * PAGE_SIZE;
-  const end = Math.min(start + PAGE_SIZE, sourceData.length);
-  const maxVal = sourceData[0][1];
-  for (let i = start; i < end; i++){
-    container.appendChild(makeBarRow(sourceData[i][0], sourceData[i][1], maxVal));
-  }
-  document.getElementById('pageInfo').textContent = 'Showing ' + (start + 1) + '\u2013' + end + ' of ' + sourceData.length;
-  const el = document.getElementById('pageControls');
-  el.innerHTML = '';
-  const prev = document.createElement('button');
-  prev.className = 'page-btn nav';
-  prev.disabled = currentPage === 1;
-  prev.innerHTML = '<svg viewBox="0 0 10 10" fill="none"><path d="M6.5 1.5L2.5 5l4 3.5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  prev.addEventListener('click', () => renderSourcePage(currentPage - 1));
-  el.appendChild(prev);
-  for (let i = 1; i <= totalPages; i++){
-    const btn = document.createElement('button');
-    btn.className = 'page-btn' + (i === currentPage ? ' active' : '');
-    btn.textContent = i;
-    btn.addEventListener('click', () => renderSourcePage(i));
-    el.appendChild(btn);
-  }
-  const next = document.createElement('button');
-  next.className = 'page-btn nav';
-  next.disabled = currentPage === totalPages;
-  next.innerHTML = '<svg viewBox="0 0 10 10" fill="none"><path d="M3.5 1.5L7.5 5l-4 3.5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  next.addEventListener('click', () => renderSourcePage(currentPage + 1));
-  el.appendChild(next);
+function icon(name){
+  return '<svg class="ic" aria-hidden="true"><use href="#i-' + name + '"/></svg>';
 }
 
-function renderSummary(){
-  document.getElementById('total-count').textContent = JOBS.length;
-  const sources = new Set(JOBS.map(j => j.source));
-  document.getElementById('source-count').textContent = sources.size;
-  const dates = JOBS.map(j => j.date_posted).filter(Boolean).sort();
-  document.getElementById('date-earliest').textContent = dates[0] ? dates[0].slice(0, 10) : '\u2014';
-  document.getElementById('date-latest').textContent = dates[dates.length - 1] ? dates[dates.length - 1].slice(0, 10) : '\u2014';
-  document.getElementById('header-sub').textContent = sources.size + ' sources tracked';
-  const counts = {};
-  JOBS.forEach(j => { counts[j.source] = (counts[j.source] || 0) + 1; });
-  sourceData = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-  document.getElementById('source-meta-count').textContent = sourceData.length + ' sources \u00b7 ' + JOBS.length + ' jobs';
-  renderSourcePage(1);
+function safeUrl(value){
+  if (!value) return null;
+  const raw = String(value).trim();
+  if (!/^https?:\/\//i.test(raw)) return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.href;
+  } catch (_) {}
+  return null;
 }
 
-function renderJobs(jobs){
-  const container = document.getElementById('job-list');
-  if (!jobs.length){
-    container.innerHTML = '<div class="empty"><div class="big">No jobs match your filters</div><p>Try widening your search criteria</p></div>';
+function emptyState(title, text, iconName){
+  return '<div class="empty">' + icon(iconName || 'search') +
+    '<div class="big">' + esc(title) + '</div><p>' + esc(text || '') + '</p></div>';
+}
+
+function optionList(values, order){
+  const present = {};
+  values.forEach(function(v){ if (v) present[v] = true; });
+  const ordered = [];
+  order.forEach(function(v){ if (present[v]) { ordered.push(v); delete present[v]; } });
+  Object.keys(present).sort().forEach(function(v){ ordered.push(v); });
+  return ordered;
+}
+
+function populateFilters(){
+  const sources = Array.from(new Set(JOBS.map(function(j){ return j.source || 'Unknown'; }))).sort(function(a,b){ return a.localeCompare(b); });
+  const sourceValues = sources.slice();
+  sourceFilter.innerHTML = '<option value="all">All sources</option>' +
+    sourceValues.map(function(s){ return '<option value="' + esc(s) + '">' + esc(s) + '</option>'; }).join('');
+
+  const levels = optionList(JOBS.map(function(j){ return j.job_level; }), LEVEL_ORDER);
+  levelFilter.innerHTML = '<option value="">All levels</option>' +
+    levels.map(function(v){ return '<option value="' + esc(v) + '">' + esc(v) + '</option>'; }).join('');
+
+  const types = optionList(JOBS.map(function(j){ return j.job_type; }), TYPE_ORDER);
+  typeFilter.innerHTML = '<option value="">All types</option>' +
+    types.map(function(v){ return '<option value="' + esc(v) + '">' + esc(v) + '</option>'; }).join('');
+}
+
+function sanitizeState(){
+  const sources = new Set(JOBS.map(function(j){ return j.source || 'Unknown'; }));
+  const levels = new Set(JOBS.map(function(j){ return j.job_level; }));
+  const types = new Set(JOBS.map(function(j){ return j.job_type; }));
+  if (['all','applied','ignored'].indexOf(state.tab) === -1) state.tab = 'all';
+  state.q = String(state.q || '');
+  state.location = String(state.location || '');
+  state.source = state.source && state.source !== 'all' && sources.has(state.source) ? state.source : 'all';
+  state.level = state.level && levels.has(state.level) ? state.level : '';
+  state.type = state.type && types.has(state.type) ? state.type : '';
+}
+
+function stateHasFilterFields(){
+  return !!(state.q.trim() || state.location.trim() || state.source !== 'all' || state.level || state.type);
+}
+
+function readControls(){
+  state.q = searchInput.value;
+  state.source = sourceFilter.value;
+  state.location = locationFilter.value;
+  state.level = levelFilter.value;
+  state.type = typeFilter.value;
+}
+
+function writeControls(){
+  searchInput.value = state.q;
+  sourceFilter.value = state.source;
+  locationFilter.value = state.location;
+  levelFilter.value = state.level;
+  typeFilter.value = state.type;
+  tabBar.querySelectorAll('.tab').forEach(function(tab){
+    const active = tab.dataset.tab === state.tab;
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+}
+
+function queryFromState(){
+  const q = { tab: state.tab };
+  if (state.q.trim()) q.q = state.q.trim();
+  if (state.source && state.source !== 'all') q.source = state.source;
+  if (state.location.trim()) q.location = state.location.trim();
+  if (state.level) q.level = state.level;
+  if (state.type) q.type = state.type;
+  if (q.tab === 'all') delete q.tab;
+  return q;
+}
+
+function stateFromQuery(query){
+  const next = Object.assign({}, DEFAULT_STATE);
+  query = query || {};
+  if (['all','applied','ignored'].indexOf(query.tab) !== -1) next.tab = query.tab;
+  ['q','source','location','level','type'].forEach(function(key){
+    if (typeof query[key] === 'string') next[key] = query[key];
+  });
+  if (!next.source) next.source = 'all';
+  return next;
+}
+
+function queryKey(query){
+  const keys = Object.keys(query || {}).sort();
+  const obj = {};
+  keys.forEach(function(k){ if (query[k] !== '' && query[k] != null) obj[k] = query[k]; });
+  return JSON.stringify(obj);
+}
+
+function persistState(){
+  const params = new URLSearchParams();
+  if (state.tab !== 'all') params.set('tab', state.tab);
+  if (state.q.trim()) params.set('q', state.q.trim());
+  if (state.source !== 'all') params.set('source', state.source);
+  if (state.location.trim()) params.set('location', state.location.trim());
+  if (state.level) params.set('level', state.level);
+  if (state.type) params.set('type', state.type);
+  const qs = params.toString();
+  try {
+    history.replaceState(null, '', location.pathname + (qs ? '?' + qs : ''));
+  } catch (_) {}
+  try {
+    localStorage.setItem(STORAGE_PREFIX + currentUserKey, JSON.stringify(state));
+  } catch (_) {}
+}
+
+function suggestedQueryFromParams(){
+  const params = new URLSearchParams(location.search);
+  const keys = ['tab','q','source','location','level','type'];
+  if (!keys.some(function(k){ return params.has(k); })) return null;
+  const next = Object.assign({}, DEFAULT_STATE);
+  keys.forEach(function(k){ if (params.has(k)) next[k] = params.get(k) || ''; });
+  if (!next.source) next.source = 'all';
+  return next;
+}
+
+function storedState(){
+  try {
+    const raw = localStorage.getItem(STORAGE_PREFIX + currentUserKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return Object.assign({}, DEFAULT_STATE, parsed);
+  } catch (_) { return null; }
+}
+
+function rememberCurrentQuery(){
+  clearTimeout(rememberTimer);
+  if (!stateHasFilterFields()) return;
+  const query = queryFromState();
+  rememberTimer = setTimeout(async function(){
+    try {
+      const resp = await fetch(API_BASE + '/api/saved-searches', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(query)
+      });
+      if (resp.status === 401){ window.location.href = '/login'; return; }
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (data && data.ok && data.search) upsertSaved(data.search);
+    } catch (_) {}
+  }, 550);
+}
+
+function upsertSaved(item){
+  if (!item) return;
+  const key = queryKey(item.query);
+  savedSearches = savedSearches.filter(function(s){ return queryKey(s.query) !== key && s.id !== item.id; });
+  savedSearches.unshift(item);
+  if (savedSearches.length > 8) savedSearches = savedSearches.slice(0, 8);
+  renderRemembered();
+}
+
+function renderRemembered(){
+  if (!savedSearches.length){
+    rememberedWrap.hidden = true;
+    rememberedList.innerHTML = '';
     return;
   }
-  container.innerHTML = jobs.map(j => {
-    const date = (j.date_posted || '').slice(0, 10);
-    const desc = (j.description || '').slice(0, 300);
-    const meta = (j.company || 'Unknown') + ' \u00b7 ' + (j.location || '\u2014');
-    const appliedOn = j.status === 'applied' ? ' on' : '';
-    const ignoredOn = j.status === 'ignored' ? ' on' : '';
-    return '<div class="job-row">' +
-      '<div class="job-top"><div class="job-title">' + (j.title || 'Untitled') + '</div><div class="job-source">' + j.source + '</div></div>' +
-      '<div class="job-meta">' + meta + '</div>' +
-      (desc ? '<div class="job-desc">' + desc + '</div>' : '') +
-      '<div class="job-bottom">' +
-        '<div class="job-date">' + (date ? date : '<span class="nodate">no date</span>') + ' <a href="' + j.url + '" target="_blank">View job \u2192</a></div>' +
-        '<div class="job-actions">' +
-          '<button class="toggle-btn applied-btn' + appliedOn + '" data-url="' + encodeURIComponent(j.url) + '">Applied</button>' +
-          '<button class="toggle-btn ignore-btn' + ignoredOn + '" data-url="' + encodeURIComponent(j.url) + '">Ignore</button>' +
-        '</div>' +
-      '</div>' +
+  rememberedWrap.hidden = false;
+  rememberedList.innerHTML = savedSearches.map(function(item){
+    return '<div class="rem-chip" data-id="' + item.id + '">' +
+      '<button type="button" class="rem-apply" data-search-id="' + item.id + '" title="' + esc(item.label) + '">' + esc(item.label) + '</button>' +
+      '<button type="button" class="rem-remove" data-remove-id="' + item.id + '" aria-label="Forget ' + esc(item.label) + '">&times;</button>' +
     '</div>';
   }).join('');
 }
 
-function applyFilters(){
-  const search = document.getElementById('search-input').value.toLowerCase();
-  const source = document.getElementById('source-filter').value;
-  const location = document.getElementById('location-filter').value.toLowerCase();
-  const filtered = JOBS.filter(j => {
-    const text = (j.title + ' ' + j.company + ' ' + (j.description || '')).toLowerCase();
-    if (search && !text.includes(search)) return false;
-    if (source !== 'all' && j.source !== source) return false;
-    if (location && !(j.location || '').toLowerCase().includes(location)) return false;
-    const s = j.status || '';
-    if (currentTab === 'applied' && s !== 'applied') return false;
-    if (currentTab === 'ignored' && s !== 'ignored') return false;
-    if (currentTab === 'all' && s) return false;
-    return true;
-  });
-  document.getElementById('filter-count').textContent = filtered.length + ' shown';
-  let allC = 0, appC = 0, ignC = 0;
-  JOBS.forEach(j => { const s = j.status || ''; if (!s) allC++; else if (s === 'applied') appC++; else if (s === 'ignored') ignC++; });
-  document.getElementById('count-all').textContent = '(' + allC + ')';
-  document.getElementById('count-applied').textContent = '(' + appC + ')';
-  document.getElementById('count-ignored').textContent = '(' + ignC + ')';
-  renderJobs(filtered);
+function renderJobs(jobs){
+  if (!jobs.length){
+    jobList.innerHTML = emptyState('No jobs match your filters', 'Try widening your search, or clear a filter to see more roles.', 'search');
+    return;
+  }
+  jobList.innerHTML = jobs.map(function(j){
+    const date = (j.date_posted || '').slice(0, 10);
+    const desc = esc((j.description || '').slice(0, 300));
+    const appliedOn = j.status === 'applied';
+    const ignoredOn = j.status === 'ignored';
+    const directUrl = safeUrl(j.direct_url || j.url);
+    let destLabel = '';
+    if (directUrl){
+      let destHost = '';
+      try { destHost = new URL(directUrl).hostname.replace(/^www\./, ''); } catch (_) {}
+      destLabel = (j.direct_url_resolved ? 'Direct' : 'Source') + (destHost ? ' \u00b7 ' + destHost : '');
+    }
+    const encodedUrl = esc(encodeURIComponent(j.url || ''));
+    const detailHref = j.url ? esc('/job?url=' + encodeURIComponent(j.url)) : null;
+    const detailLinkHtml = detailHref
+      ? '<a class="detail-link" href="' + detailHref + '">' + icon('sparkles') + 'Generate CV</a>'
+      : '';
+    const titleHtml = detailHref
+      ? '<a href="' + detailHref + '">' + esc(j.title || 'Untitled') + '</a>'
+      : esc(j.title || 'Untitled');
+    const postingHtml = directUrl
+      ? '<a href="' + esc(directUrl) + '" class="open-link" target="_blank" rel="noopener noreferrer" data-dest="' + esc(destLabel) + '" aria-label="Job posting' + (destLabel ? ': ' + esc(destLabel) : '') + ' (opens in a new tab)">' + icon('external') + 'Job posting</a>'
+      : '<span class="open-link off">' + icon('external') + 'No job posting</span>';
+    const meta =
+      '<span class="meta-item">' + icon('building') + esc(j.company || 'Unknown company') + '</span>' +
+      '<span class="meta-item">' + icon('pin') + esc(j.location || 'Location not listed') + '</span>' +
+      '<span class="meta-item' + (date ? '' : ' nodate') + '">' + icon('calendar') + esc(date || 'No date') + '</span>' +
+      (j.job_level ? '<span class="meta-item">' + icon('chart') + esc(j.job_level) + '</span>' : '') +
+      (j.job_type ? '<span class="meta-item">' + icon('bolt') + esc(j.job_type) + '</span>' : '');
+    return '<article class="job-row">' +
+      '<div class="job-top"><div class="job-title">' + titleHtml + '</div>' +
+      '<div class="job-source">' + icon('globe') + esc(j.source || 'Unknown') + '</div></div>' +
+      '<div class="job-meta">' + meta + '</div>' +
+      (desc ? '<div class="job-desc">' + desc + '</div>' : '') +
+      '<div class="job-bottom">' +
+        '<div class="job-actions">' + detailLinkHtml + postingHtml + '</div>' +
+        '<div class="status-group" role="group" aria-label="Application status">' +
+          '<button type="button" class="toggle-btn applied-btn' + (appliedOn ? ' on' : '') + '" aria-pressed="' + appliedOn + '" data-url="' + encodedUrl + '">' + icon('check') + 'Applied</button>' +
+          '<button type="button" class="toggle-btn ignore-btn' + (ignoredOn ? ' on' : '') + '" aria-pressed="' + ignoredOn + '" data-url="' + encodedUrl + '">' + icon('eye-off') + 'Ignore</button>' +
+        '</div>' +
+      '</div>' +
+    '</article>';
+  }).join('');
 }
 
-document.getElementById('job-list').addEventListener('click', e => {
+function applyFilters(options){
+  options = options || {};
+  if (options.read !== false) readControls();
+  sanitizeState();
+  const search = state.q.trim().toLowerCase();
+  const location = state.location.trim().toLowerCase();
+  const filtered = JOBS.filter(function(j){
+    const text = [j.title, j.company, j.description, j.location, j.source, j.job_level, j.job_type].join(' ').toLowerCase();
+    if (search && text.indexOf(search) === -1) return false;
+    if (state.source !== 'all' && j.source !== state.source) return false;
+    if (location && (j.location || '').toLowerCase().indexOf(location) === -1) return false;
+    if (state.level && j.job_level !== state.level) return false;
+    if (state.type && j.job_type !== state.type) return false;
+    const s = j.status || '';
+    if (state.tab === 'applied' && s !== 'applied') return false;
+    if (state.tab === 'ignored' && s !== 'ignored') return false;
+    if (state.tab === 'all' && s) return false;
+    return true;
+  });
+
+  let allC = 0, appC = 0, ignC = 0;
+  JOBS.forEach(function(j){
+    const s = j.status || '';
+    if (!s) allC++; else if (s === 'applied') appC++; else if (s === 'ignored') ignC++;
+  });
+  document.getElementById('count-all').textContent = allC;
+  document.getElementById('count-applied').textContent = appC;
+  document.getElementById('count-ignored').textContent = ignC;
+  filterCount.textContent = filtered.length + ' shown';
+  clearBtn.disabled = !stateHasFilterFields();
+  tabBar.querySelectorAll('.tab').forEach(function(tab){
+    const active = tab.dataset.tab === state.tab;
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  renderJobs(filtered);
+  if (options.persist !== false) persistState();
+  if (options.remember !== false) rememberCurrentQuery();
+}
+
+clearBtn.addEventListener('click', function(){
+  state.q = '';
+  state.source = 'all';
+  state.location = '';
+  state.level = '';
+  state.type = '';
+  writeControls();
+  applyFilters({ read: false, remember: false });
+});
+
+tabBar.addEventListener('click', function(e){
+  const tab = e.target.closest('.tab');
+  if (!tab) return;
+  state.tab = tab.dataset.tab;
+  applyFilters();
+});
+
+searchInput.addEventListener('input', function(){ applyFilters(); });
+sourceFilter.addEventListener('change', function(){ applyFilters(); });
+locationFilter.addEventListener('input', function(){ applyFilters(); });
+levelFilter.addEventListener('change', function(){ applyFilters(); });
+typeFilter.addEventListener('change', function(){ applyFilters(); });
+
+rememberedList.addEventListener('click', async function(e){
+  const applyBtn = e.target.closest('.rem-apply');
+  if (applyBtn){
+    const id = Number(applyBtn.dataset.searchId);
+    const saved = savedSearches.find(function(s){ return s.id === id; });
+    if (!saved) return;
+    state = stateFromQuery(saved.query);
+    sanitizeState();
+    writeControls();
+    applyFilters({ read: false, remember: false });
+    upsertSaved(saved);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    return;
+  }
+  const removeBtn = e.target.closest('.rem-remove');
+  if (removeBtn){
+    const id = Number(removeBtn.dataset.removeId);
+    const previous = savedSearches.slice();
+    savedSearches = savedSearches.filter(function(s){ return s.id !== id; });
+    renderRemembered();
+    try {
+      const resp = await fetch(API_BASE + '/api/saved-searches/' + id, {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: { 'Accept': 'application/json' }
+      });
+      if (resp.status === 401){ window.location.href = '/login'; return; }
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    } catch (_) {
+      savedSearches = previous;
+      renderRemembered();
+    }
+  }
+});
+
+jobList.addEventListener('click', async function(e){
   const btn = e.target.closest('.toggle-btn');
   if (!btn) return;
   const url = decodeURIComponent(btn.dataset.url);
-  const job = JOBS.find(j => j.url === url);
+  const job = JOBS.find(function(j){ return j.url === url; });
   if (!job) return;
+  const prevStatus = job.status || null;
   const isApplied = btn.classList.contains('applied-btn');
   const wasOn = btn.classList.contains('on');
-  const row = btn.closest('.job-row');
-  const appBtn = row.querySelector('.applied-btn');
-  const ignBtn = row.querySelector('.ignore-btn');
   if (isApplied){
-    if (wasOn){ job.status = null; appBtn.classList.remove('on'); }
-    else { job.status = 'applied'; appBtn.classList.add('on'); ignBtn.classList.remove('on'); }
+    job.status = wasOn ? null : 'applied';
   } else {
-    if (wasOn){ job.status = null; ignBtn.classList.remove('on'); }
-    else { job.status = 'ignored'; ignBtn.classList.add('on'); appBtn.classList.remove('on'); }
+    job.status = wasOn ? null : 'ignored';
   }
-  fetch(API_BASE + '/api/status', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({url, status: job.status})
-  }).catch(() => {});
-  applyFilters();
+  applyFilters({ remember: false });
+  try {
+    const resp = await fetch(API_BASE + '/api/status', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify({ url: url, status: job.status })
+    });
+    if (resp.status === 401){
+      window.location.href = '/login';
+      return;
+    }
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+  } catch (err) {
+    job.status = prevStatus;
+    applyFilters({ remember: false });
+  }
 });
-
-document.getElementById('tab-bar').addEventListener('click', e => {
-  const tab = e.target.closest('.tab');
-  if (!tab) return;
-  currentTab = tab.dataset.tab;
-  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === currentTab));
-  applyFilters();
-});
-
-document.getElementById('search-input').addEventListener('input', applyFilters);
-document.getElementById('source-filter').addEventListener('change', applyFilters);
-document.getElementById('location-filter').addEventListener('input', applyFilters);
 
 async function init(){
+  let meResp;
   try {
-    const resp = await fetch(API_BASE + '/api/jobs');
-    JOBS = await resp.json();
-  } catch(e){
-    document.getElementById('job-list').innerHTML = '<div class="empty"><div class="big">API unavailable</div><p>Start the API server: python api.py --port 9090</p></div>';
+    meResp = await fetch(API_BASE + '/api/auth/me', {
+      credentials: 'same-origin',
+      headers: { 'Accept': 'application/json' }
+    });
+  } catch (e){
+    jobList.innerHTML = emptyState('API unavailable', 'Start the API server: python api.py --port 9090', 'alert');
     return;
   }
-  const sources = new Set(JOBS.map(j => j.source));
-  const sel = document.getElementById('source-filter');
-  sources.forEach(s => { const opt = document.createElement('option'); opt.value = s; opt.textContent = s; sel.appendChild(opt); });
-  renderSummary();
-  applyFilters();
+  if (!meResp.ok){
+    window.location.href = '/login';
+    return;
+  }
+  let me = null;
+  try { me = await meResp.json(); } catch (_) { window.location.href = '/login'; return; }
+  const user = (me && me.user) || {};
+  currentUserKey = String(user.email || user.id || 'default').toLowerCase();
+  document.getElementById('account-name').textContent = user.name || user.email || '';
+
+  let jobsResp;
+  try {
+    jobsResp = await fetch(API_BASE + '/api/jobs', { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
+    if (jobsResp.status === 401){ window.location.href = '/login'; return; }
+    if (!jobsResp.ok) throw new Error('HTTP ' + jobsResp.status);
+    JOBS = await jobsResp.json();
+  } catch (e){
+    jobList.innerHTML = emptyState('API unavailable', 'Start the API server: python api.py --port 9090', 'alert');
+    return;
+  }
+
+  populateFilters();
+
+  const fromUrl = suggestedQueryFromParams();
+  const initial = fromUrl || storedState() || Object.assign({}, DEFAULT_STATE);
+  state = stateFromQuery(initial);
+  sanitizeState();
+  writeControls();
+  applyFilters({ read: false, remember: false, persist: true });
+
+  try {
+    const resp = await fetch(API_BASE + '/api/saved-searches', {
+      credentials: 'same-origin',
+      headers: { 'Accept': 'application/json' }
+    });
+    if (resp.ok){
+      const data = await resp.json();
+      savedSearches = Array.isArray(data.searches) ? data.searches : [];
+      renderRemembered();
+    }
+  } catch (_) {}
 }
+
+document.getElementById('logout-btn').addEventListener('click', async function(){
+  const btn = document.getElementById('logout-btn');
+  btn.disabled = true;
+  try {
+    await fetch(API_BASE + '/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+  } catch (_) {}
+  window.location.href = '/login';
+});
 
 init();
 </script>

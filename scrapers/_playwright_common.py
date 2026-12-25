@@ -19,8 +19,8 @@ from urllib.parse import urlparse
 
 lgr = logging.getLogger()
 
-CDP_URL = "http://localhost:9222"
-CDP_PORT = 9222
+CDP_PORT = int(os.environ.get('CDP_PORT', '9222'))
+CDP_URL = os.environ.get('CDP_URL', f"http://localhost:{CDP_PORT}")
 
 _LAUNCH_ARGS = [
     '--disable-blink-features=AutomationControlled',
@@ -38,14 +38,27 @@ def is_captcha_site(url):
     return any(site in domain for site in CAPTCHA_SITES)
 
 
-_CAPTCHA_PATTERNS = [b'recaptcha', b'hcaptcha', b'challenge', b'cf-browser-verify']
+# Specific CAPTCHA/challenge markers. Avoid generic words like "challenge"
+# that false-positive on ordinary page copy/JavaScript.
+_CAPTCHA_PATTERNS = [
+    b'recaptcha',
+    b'hcaptcha',
+    b'cf-browser-verify',
+    b'cf-challenge',
+    b'challenge-platform',
+    b'captcha-form',
+    b'/sorry/index',
+    b'our systems have detected unusual traffic',
+    b'unusual traffic from your computer',
+]
 
 def check_captcha(html, url=None):
     if not html:
         return False
     raw = html if isinstance(html, bytes) else html.encode('utf-8', errors='replace')
+    lowered = raw.lower()
     for pattern in _CAPTCHA_PATTERNS:
-        if pattern in raw.lower():
+        if pattern in lowered:
             loc = f" for {url}" if url else ""
             lgr.warning("CAPTCHA/challenge pattern '%s' detected in response%s", pattern.decode(), loc)
             return True
@@ -54,12 +67,13 @@ def check_captcha(html, url=None):
 
 def _find_chrome():
     import platform
+    import shutil
     system = platform.system()
     paths = [
         'google-chrome', 'google-chrome-stable',
         'chromium', 'chromium-browser',
         '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable',
-        '/snap/bin/chromium',
+        '/usr/bin/chromium', '/snap/bin/chromium',
         '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     ]
     if system == 'Windows':
@@ -67,11 +81,16 @@ def _find_chrome():
             r'C:\Program Files\Google\Chrome\Application\chrome.exe',
             r'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe',
         ]
+    seen = set()
     for path in paths:
+        resolved = path if os.path.isabs(path) else shutil.which(path)
+        if not resolved or resolved in seen:
+            continue
+        seen.add(resolved)
         try:
-            subprocess.run([path, '--version'], capture_output=True, timeout=5)
-            return path
-        except (FileNotFoundError, subprocess.TimeoutExpired):
+            subprocess.run([resolved, '--version'], capture_output=True, timeout=5)
+            return resolved
+        except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
             continue
     return None
 
@@ -118,7 +137,10 @@ def _kill_port(port):
                 continue
 
 
-def cdp_available(port=CDP_PORT):
+def cdp_available(port=None):
+    if port is None:
+        parsed = urlparse(CDP_URL)
+        port = parsed.port or CDP_PORT
     url = f"http://localhost:{port}/json/version"
     try:
         resp = urllib.request.urlopen(url, timeout=3)
@@ -128,15 +150,28 @@ def cdp_available(port=CDP_PORT):
         return False
 
 
-def ensure_cdp(profile_dir=None, user_data_dir=None):
-    """Kill anything on port 9222, then launch Chrome with CDP.
+def ensure_cdp(profile_dir=None, user_data_dir=None, port=None, headless=None,
+               force_restart=False):
+    """Ensure a Chrome instance with CDP is running on *port*.
 
     Args:
         profile_dir: Profile name (e.g. ``'Profile 6'``). Requires ``user_data_dir`` to be the parent.
         user_data_dir: Path to Chrome's User Data parent directory (default ``/tmp/chrome_cdp_bot``).
                      Use ``~/.config/google-chrome`` for real profiles.
+        port: CDP port; defaults to ``CDP_PORT`` (env ``CDP_PORT``, else 9222).
+        headless: True to add ``--headless=new``; default is headless regardless
+                  of DISPLAY so it never opens a window on the user's desktop.
+                  Set ``headless=False`` or env ``CDP_HEADLESS=0`` only to opt in.
+        force_restart: Kill anything on *port* and relaunch even if CDP responds.
     """
-    _kill_port(CDP_PORT)
+    if port is None:
+        port = CDP_PORT
+    if cdp_available(port) and not force_restart:
+        lgr.info("CDP already available on port %s — reusing existing browser", port)
+        return True
+
+    if force_restart:
+        _kill_port(port)
     chrome = _find_chrome()
     if not chrome:
         lgr.warning("Chrome not found — cannot launch CDP")
@@ -144,19 +179,31 @@ def ensure_cdp(profile_dir=None, user_data_dir=None):
     import platform
     system = platform.system()
     udd = user_data_dir or (os.path.join(os.environ.get('TEMP', '/tmp'), 'chrome_cdp_bot') if system == 'Windows' else '/tmp/chrome_cdp_bot')
-    lgr.info("Launching Chrome with CDP on port %s (user-data-dir: %s%s)",
-             CDP_PORT, udd, f", profile: {profile_dir}" if profile_dir else "")
-    cmd = [chrome, f'--remote-debugging-port={CDP_PORT}',
+    if headless is None:
+        env_headless = os.environ.get('CDP_HEADLESS')
+        if env_headless is not None:
+            headless = env_headless.strip().lower() not in ('0', 'false', 'no', 'off')
+        else:
+            # Always headless by default; never pop a window on a real display.
+            headless = True
+    lgr.info("Launching Chrome with CDP on port %s (user-data-dir: %s%s, headless=%s)",
+             port, udd, f", profile: {profile_dir}" if profile_dir else "", bool(headless))
+    cmd = [chrome, f'--remote-debugging-port={port}',
            f'--user-data-dir={udd}',
+           '--no-first-run', '--no-default-browser-check',
            '--no-sandbox', '--disable-dev-shm-usage',
+           '--disable-blink-features=AutomationControlled',
+           '--window-size=1366,900',
            '--disable-gpu', '--disable-software-rasterizer']
+    if headless:
+        cmd.append('--headless=new')
     if profile_dir:
         cmd.append(f'--profile-directory={profile_dir}')
     subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    for _ in range(15):
+    for _ in range(20):
         time.sleep(1)
-        if cdp_available():
-            lgr.info("CDP ready on port %s", CDP_PORT)
+        if cdp_available(port):
+            lgr.info("CDP ready on port %s", port)
             return True
-    lgr.warning("CDP not ready on port %s after 15s", CDP_PORT)
+    lgr.warning("CDP not ready on port %s after 20s", port)
     return False

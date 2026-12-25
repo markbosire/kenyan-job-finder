@@ -1,0 +1,868 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Profile — Wueh!</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500&family=Inter:wght@400;500&family=PT+Mono&display=swap" rel="stylesheet">
+<style>
+  :root{--paper:#ECEFEC;--line:#D9E0DB;--line-strong:#9FADA4;--ink:#12181F;--ink-soft:#57675F;--icon:#3E4A44;--green:#15803D;--green-soft:#DCF3E3;--red:#B0413E;--red-ink:#8E2A27;--red-soft:#F6E8E7;--slate:#5C6B7A;}
+  *{box-sizing:border-box;margin:0;padding:0;}
+  body{background:var(--paper);color:var(--ink);font-family:'Inter',sans-serif;padding:0 0 100px;}
+  .page{max-width:1240px;margin:0 auto;padding:32px 24px 0;}
+  .frame{border:1px solid var(--line);margin-bottom:-1px;background:#fff;}
+  .frame-head{display:flex;justify-content:center;align-items:center;gap:8px;border-bottom:1px solid var(--line);padding:12px 18px;text-align:center;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--ink-soft);}
+  .ic{width:14px;height:14px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;vertical-align:-2px;}
+
+
+  .navbar{position:sticky;top:0;z-index:50;background:#fff;border-bottom:1px solid var(--line);}
+  .nav-inner{max-width:1240px;margin:0 auto;padding:0 24px;min-height:58px;display:flex;align-items:stretch;gap:0;}
+  .nav-brand{display:flex;align-items:center;padding-right:22px;border-right:1px solid var(--line);font-family:'IBM Plex Sans',sans-serif;font-weight:500;font-size:17px;color:var(--ink);text-decoration:none;letter-spacing:-0.01em;white-space:nowrap;flex:0 0 auto;}
+  .nav-brand:hover{color:var(--green);}
+  .nav-brand:focus-visible{outline:2px solid var(--green);outline-offset:-2px;}
+  .nav-links{display:flex;align-items:stretch;gap:0;}
+  .nav-item{display:inline-flex;align-items:center;gap:8px;padding:0 18px;border-right:1px solid var(--line);font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--ink-soft);text-decoration:none;white-space:nowrap;background:transparent;}
+  a.nav-item:hover{background:#F4F6F8;color:var(--ink);}
+  .nav-item.active{color:var(--green);background:var(--green-soft);}
+  .nav-item:focus-visible{outline:2px solid var(--green);outline-offset:-2px;}
+  .nav-item.disabled{color:var(--line-strong);cursor:not-allowed;pointer-events:none;}
+  .nav-account{margin-left:auto;display:flex;align-items:stretch;min-width:0;border-left:1px solid var(--line);}
+  .nav-user{display:block;min-width:0;max-width:320px;padding:0 16px;line-height:58px;border-right:1px solid var(--line);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:'PT Mono',monospace;font-size:10.5px;letter-spacing:0.02em;color:var(--ink-soft);}
+  .nav-user .ic{margin-right:7px;}
+  #account-name{color:var(--ink);}
+  #account-email{color:var(--ink-soft);margin-left:4px;}
+  .logout-btn{flex:0 0 auto;display:inline-flex;align-items:center;gap:8px;border:none;border-radius:0;background:#fff;padding:0 18px;font-family:'PT Mono',monospace;font-size:10.5px;letter-spacing:0.08em;text-transform:uppercase;color:var(--ink-soft);cursor:pointer;}
+  .logout-btn:hover:not(:disabled){background:#F4F6F8;color:var(--ink);}
+  .logout-btn:focus-visible{outline:2px solid var(--green);outline-offset:-2px;}
+  .logout-btn:disabled{opacity:0.5;cursor:default;}
+  @media(max-width:700px){
+    .nav-inner{padding:0 14px;min-height:52px;flex-wrap:wrap;}
+    .nav-brand{flex:1 1 auto;font-size:15px;padding-right:12px;min-height:48px;}
+    .nav-account{margin-left:0;border-left:none;}
+    .nav-user{max-width:132px;padding:0 10px;line-height:52px;font-size:9.5px;}
+    .nav-user .ic{display:none;}
+    #account-email{display:none;}
+    .logout-btn{padding:0 12px;font-size:10px;gap:6px;}
+    .nav-links{order:3;width:calc(100% + 28px);border-top:1px solid var(--line);margin:0 -14px;}
+    .nav-item{flex:1;justify-content:center;padding:12px 8px;border-right:none;border-left:1px solid var(--line);gap:6px;}
+    .nav-item:first-child{border-left:none;}
+  }
+
+  .brand{padding:44px 40px 38px;text-align:center;}
+  .brand small{display:block;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.15em;color:var(--green);text-transform:uppercase;margin-bottom:14px;}
+  .brand h1{font-family:'IBM Plex Sans',sans-serif;font-weight:500;font-size:32px;line-height:1.12;}
+  .brand p{font-family:'PT Mono',monospace;font-size:12.5px;color:var(--ink-soft);margin-top:16px;letter-spacing:0.01em;line-height:1.75;}
+
+  .form-wrap{margin-top:28px;}
+  .alert{font-family:'IBM Plex Sans',sans-serif;font-size:13px;line-height:1.65;color:var(--red-ink);background:var(--red-soft);border:1px solid #E8C4C2;border-radius:5px;padding:14px 16px;margin-bottom:22px;}
+  .alert[hidden]{display:none;}
+  .alert strong{display:block;font-weight:500;margin-bottom:3px;}
+  .alert.ok{color:#0F5C2C;background:var(--green-soft);border-color:#B7DCC2;}
+  .missing-list{list-style:none;display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;}
+  .missing-list li{font-family:'PT Mono',monospace;font-size:10.5px;letter-spacing:0.02em;background:#fff;border:1px solid #E8C4C2;border-radius:999px;padding:3px 9px;color:var(--red-ink);}
+  .error-box{font-family:'IBM Plex Sans',sans-serif;font-size:13px;line-height:1.55;color:var(--red-ink);background:var(--red-soft);border:1px solid #E8C4C2;border-radius:5px;padding:13px 15px;margin-bottom:22px;}
+  .error-box[hidden]{display:none;}
+
+  .section-body{padding:28px 32px 32px;}
+  .section-hint{font-family:'PT Mono',monospace;font-size:10.5px;line-height:1.75;letter-spacing:0.02em;color:var(--ink-soft);margin-bottom:22px;}
+  .section-hint strong{color:var(--ink);font-weight:400;}
+
+  .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px;}
+  .form-field{display:flex;flex-direction:column;gap:9px;min-width:0;}
+  .form-field.full{grid-column:1 / -1;}
+  .form-field label{display:flex;align-items:center;gap:8px;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--green);}
+  .form-field label .ic{width:13px;height:13px;}
+  .form-field label .optional{color:var(--ink-soft);letter-spacing:0.04em;}
+  .req{color:var(--red);}
+  .form-field input[type="text"],
+  .form-field textarea{width:100%;border:1px solid var(--line);border-radius:5px;padding:12px 14px;font-family:'IBM Plex Sans',sans-serif;font-size:14px;color:var(--ink);background:#fff;transition:border-color 0.15s,box-shadow 0.15s;}
+  .form-field textarea{min-height:104px;resize:vertical;line-height:1.65;}
+  .form-field input::placeholder,
+  .form-field textarea::placeholder{color:#A4ABB3;}
+  .form-field input:hover:not(:disabled),
+  .form-field textarea:hover{border-color:var(--line-strong);}
+  .form-field input:focus,
+  .form-field textarea:focus{outline:none;border-color:var(--green);box-shadow:0 0 0 3px rgba(21,128,61,0.14);}
+  .form-field input[aria-invalid="true"],
+  .form-field textarea[aria-invalid="true"]{border-color:var(--red);box-shadow:0 0 0 3px rgba(176,65,62,0.12);}
+  .form-field input:disabled{background:#F4F6F8;color:var(--ink-soft);cursor:not-allowed;}
+
+  .checkbox-label{display:inline-flex;align-items:center;gap:9px;font-family:'IBM Plex Sans',sans-serif;font-size:13.5px;color:var(--ink);letter-spacing:0;text-transform:none;cursor:pointer;padding:12px 0;}
+  .checkbox-label input[type="checkbox"]{width:16px;height:16px;accent-color:var(--green);cursor:pointer;}
+  .current-field{justify-content:flex-end;}
+
+  /* Experience cards */
+  .exp-list{display:flex;flex-direction:column;gap:20px;}
+  .exp-list[hidden]{display:none;}
+  .exp-card{border:1px solid var(--line);background:#FAFBFC;border-radius:5px;padding:20px 22px 22px;}
+  .exp-card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px;}
+  .exp-card-title{font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--ink-soft);}
+  .remove-btn{font-family:'PT Mono',monospace;font-size:10.5px;letter-spacing:0.03em;padding:6px 11px;border-radius:5px;border:1px solid #E8C4C2;background:var(--red-soft);color:var(--red-ink);cursor:pointer;}
+  .remove-btn:hover{border-color:var(--red);background:#F6DADA;}
+  .remove-btn:focus-visible{outline:2px solid var(--red);outline-offset:2px;}
+  .exp-empty{border:1px dashed var(--line-strong);border-radius:5px;padding:22px 18px;text-align:center;font-family:'IBM Plex Sans',sans-serif;font-size:13px;color:var(--ink-soft);background:#FAFBFC;}
+  .exp-empty[hidden]{display:none;}
+  .add-btn{display:inline-flex;align-items:center;gap:7px;margin-top:20px;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.04em;padding:10px 16px;border-radius:5px;background:var(--green-soft);color:var(--green);border:1px solid var(--green);cursor:pointer;}
+  .add-btn:hover{background:var(--green);color:#fff;}
+  .add-btn:focus-visible{outline:2px solid var(--green);outline-offset:2px;}
+
+  /* Tag / chip inputs */
+  .tag-row{display:flex;gap:12px;align-items:flex-start;}
+  .tag-field{flex:1;display:flex;flex-wrap:wrap;align-items:center;gap:8px;border:1px solid var(--line);border-radius:5px;padding:8px 10px;background:#fff;min-height:48px;transition:border-color 0.15s,box-shadow 0.15s;min-width:0;}
+  .tag-field:hover{border-color:var(--line-strong);}
+  .tag-field:focus-within{border-color:var(--green);box-shadow:0 0 0 3px rgba(21,128,61,0.14);}
+  .tag-field input[type="text"]{flex:1 1 160px;min-width:150px;border:none;outline:none;box-shadow:none;padding:6px 4px;font-family:'IBM Plex Sans',sans-serif;font-size:14px;color:var(--ink);background:transparent;}
+  .tag-field input[type="text"]:focus{box-shadow:none;}
+  .tag-field input[type="text"]::placeholder{color:#A4ABB3;}
+  .tag-add-btn{flex:0 0 auto;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.03em;padding:11px 16px;border-radius:5px;border:1px solid var(--line-strong);background:#fff;color:var(--ink-soft);cursor:pointer;white-space:nowrap;}
+  .tag-add-btn:hover{border-color:var(--ink);color:var(--ink);background:#EEF0F2;}
+  .tag-add-btn:focus-visible{outline:2px solid var(--green);outline-offset:2px;}
+  .chip{display:inline-flex;align-items:center;gap:4px;max-width:100%;font-family:'IBM Plex Sans',sans-serif;font-size:13px;padding:4px 6px 4px 11px;border-radius:999px;border:1px solid #B7DCC2;background:var(--green-soft);color:var(--ink);}
+  .chip-label{overflow-wrap:anywhere;}
+  .chip-remove{border:none;background:transparent;color:var(--ink-soft);font-family:'IBM Plex Sans',sans-serif;font-size:16px;line-height:1;padding:2px 5px;border-radius:999px;cursor:pointer;}
+  .chip-remove:hover{color:var(--red-ink);background:rgba(176,65,62,0.12);}
+  .chip-remove:focus-visible{outline:2px solid var(--green);outline-offset:1px;}
+
+  /* Job level pills */
+  .levels{display:flex;flex-wrap:wrap;gap:12px 10px;}
+  .level-option{position:relative;display:inline-flex;cursor:pointer;}
+  .level-option input[type="checkbox"]{position:absolute;opacity:0;width:1px;height:1px;margin:0;}
+  .level-option .level-pill{display:inline-block;padding:9px 16px;border:1px solid var(--line-strong);border-radius:999px;background:#fff;font-family:'IBM Plex Sans',sans-serif;font-size:13px;color:var(--ink-soft);transition:border-color 0.15s,background 0.15s,color 0.15s;}
+  .level-option:hover .level-pill{border-color:var(--green);color:var(--ink);}
+  .level-option input[type="checkbox"]:checked + .level-pill{background:var(--green-soft);border-color:var(--green);color:var(--green);font-weight:500;}
+  .level-option input[type="checkbox"]:focus-visible + .level-pill{outline:2px solid var(--green);outline-offset:2px;}
+  .level-option input[type="checkbox"][aria-invalid="true"] + .level-pill{border-color:var(--red);}
+
+  /* Save bar */
+  .save-bar{position:sticky;bottom:16px;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-top:26px;padding:16px 20px;border:1px solid var(--line);border-radius:6px;background:#fff;box-shadow:0 8px 24px rgba(18,24,31,0.12);}
+  .save-status{flex:1 1 220px;min-width:0;font-family:'PT Mono',monospace;font-size:11px;line-height:1.6;letter-spacing:0.02em;color:var(--ink-soft);}
+  .save-status.ok{color:var(--green);}
+  .save-status.error{color:var(--red-ink);}
+  .save-btn{flex:0 0 auto;background:var(--green);color:#fff;border:1px solid var(--green);border-radius:5px;padding:13px 24px;font-family:'PT Mono',monospace;font-size:12px;letter-spacing:0.08em;text-transform:uppercase;cursor:pointer;transition:background 0.15s,border-color 0.15s;}
+  .save-btn:hover:not(:disabled){background:#126B33;border-color:#126B33;}
+  .save-btn:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
+  .save-btn:disabled{opacity:0.6;cursor:not-allowed;}
+
+  @media(max-width:700px){
+    body{padding:0 0 100px;}
+    .frame-head{padding:11px 14px;}
+    .brand{padding:32px 20px 28px;}
+    .brand h1{font-size:26px;}
+    .section-body{padding:22px 18px 26px;}
+    .section-hint{margin-bottom:18px;}
+    .form-grid{grid-template-columns:1fr;gap:16px;}
+    .exp-card{padding:18px 16px 20px;}
+    .tag-row{flex-wrap:wrap;gap:10px;}
+    .tag-field{flex:1 1 100%;}
+    .tag-add-btn{width:100%;}
+    .levels{gap:10px 8px;}
+    .save-bar{padding:14px 14px;bottom:10px;gap:10px;margin-top:20px;}
+    .save-btn{width:100%;}
+  }
+  @media(max-width:700px){.page{padding:24px 14px 0;}}
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+  <symbol id="i-briefcase" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 13h18"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+  <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></symbol>
+  <symbol id="i-feed" viewBox="0 0 24 24"><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8M8 17h5"/></symbol>
+  <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M11 3l1.8 4.7L17.5 9.5l-4.7 1.8L11 16l-1.8-4.7L4.5 9.5l4.7-1.8zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M19 10c0 5-7 11-7 11s-7-6-7-11a7 7 0 0 1 14 0z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.3 1.8.6 2.6a2 2 0 0 1-.5 2.1L8 9.6a16 16 0 0 0 6 6l1.2-1.2a2 2 0 0 1 2.1-.5c.8.3 1.7.5 2.6.6a2 2 0 0 1 1.7 2z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+</svg>
+{% set p = profile or {} %}
+{% set u = user or {} %}
+{% set level_list = levels if levels is defined and levels else [] %}
+{% set missing_items = missing if missing is defined and missing else (p.get('missing') or []) %}
+{% set is_complete = p.get('completed', false) %}
+{% set uname = u.get('name') or u.get('email') or 'Signed in' %}
+{% set uemail = u.get('email') or '' %}
+<header class="navbar">
+  <div class="nav-inner">
+    <a class="nav-brand" href="/">Wueh!</a>
+    <nav class="nav-links" aria-label="Main navigation">
+      {% if is_complete %}
+      <a class="nav-item" id="jobs-link" href="/"><svg class="ic" aria-hidden="true"><use href="#i-briefcase"/></svg>Jobs</a>
+      <a class="nav-item" id="sources-link" href="/sources"><svg class="ic" aria-hidden="true"><use href="#i-layers"/></svg>Sources</a>
+      {% else %}
+      <span class="nav-item disabled" id="jobs-link" aria-disabled="true" title="Complete your profile to unlock the jobs page"><svg class="ic" aria-hidden="true"><use href="#i-briefcase"/></svg>Jobs</span>
+      <span class="nav-item disabled" id="sources-link" aria-disabled="true" title="Complete your profile to unlock the sources page"><svg class="ic" aria-hidden="true"><use href="#i-layers"/></svg>Sources</span>
+      {% endif %}
+      <a class="nav-item active" id="profile-link" href="/profile"><svg class="ic" aria-hidden="true"><use href="#i-user"/></svg>Profile</a>
+    </nav>
+    <div class="nav-account">
+      <span class="nav-user"><svg class="ic" aria-hidden="true"><use href="#i-user"/></svg><span id="account-name">{{ uname }}</span>{% if uemail and uemail != uname %} <span id="account-email">({{ uemail }})</span>{% endif %}</span>
+      <button type="button" id="logout-btn" class="logout-btn"><svg class="ic" aria-hidden="true"><use href="#i-logout"/></svg>Logout</button>
+    </div>
+  </div>
+</header>
+<div class="page">
+
+  <div class="frame">
+    <div class="frame-head"><svg class="ic" aria-hidden="true"><use href="#i-feed"/></svg>Wueh! — profile</div>
+    <div class="brand">
+      <small>Kenya market</small>
+      <h1>Your profile</h1>
+      <p>Tell us what you do and what you want next. These details power your job search and application kit.</p>
+    </div>
+  </div>
+
+  <div class="form-wrap">
+    <div class="alert{% if is_complete %} ok{% endif %}" id="profile-alert" role="status" aria-live="polite"{% if not is_complete and not missing_items %} hidden{% endif %}>
+      {% if is_complete %}
+      <strong>Profile complete.</strong> The jobs page and sources are unlocked — head to Jobs to start browsing.
+      {% elif missing_items %}
+      <strong>Complete your profile to unlock the jobs page:</strong>
+      <ul class="missing-list">{% for item in missing_items %}<li>{{ item }}</li>{% endfor %}</ul>
+      {% endif %}
+    </div>
+
+    <div class="error-box" id="form-error" role="alert" aria-live="assertive" hidden></div>
+
+    <form id="profile-form" novalidate>
+      <!-- Basics -->
+      <div class="frame">
+        <div class="frame-head"><svg class="ic" aria-hidden="true"><use href="#i-user"/></svg>Basics</div>
+        <div class="section-body">
+          <p class="section-hint">Optional details that help tailor your CV, cover letter and application emails.</p>
+          <div class="form-grid">
+            <div class="form-field">
+              <label for="full-name"><svg class="ic" aria-hidden="true"><use href="#i-user"/></svg>Full name <span class="optional">(optional)</span></label>
+              <input type="text" id="full-name" name="full_name" autocomplete="name" placeholder="e.g. Jane Wanjiku" value="{{ p.get('full_name') or '' }}">
+            </div>
+            <div class="form-field">
+              <label for="headline"><svg class="ic" aria-hidden="true"><use href="#i-file"/></svg>Headline <span class="optional">(optional)</span></label>
+              <input type="text" id="headline" name="headline" placeholder="e.g. Backend Engineer — Python &amp; Cloud" value="{{ p.get('headline') or '' }}">
+            </div>
+            <div class="form-field">
+              <label for="location"><svg class="ic" aria-hidden="true"><use href="#i-pin"/></svg>Location <span class="optional">(optional)</span></label>
+              <input type="text" id="location" name="location" autocomplete="address-level2" placeholder="e.g. Nairobi, Kenya" value="{{ p.get('location') or '' }}">
+            </div>
+            <div class="form-field">
+              <label for="phone"><svg class="ic" aria-hidden="true"><use href="#i-phone"/></svg>Phone <span class="optional">(optional)</span></label>
+              <input type="text" id="phone" name="phone" autocomplete="tel" placeholder="e.g. +254 7XX XXX XXX" value="{{ p.get('phone') or '' }}">
+            </div>
+            <div class="form-field full">
+              <label for="summary"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg>Professional summary <span class="optional">(optional)</span></label>
+              <textarea id="summary" name="summary" rows="3" placeholder="A short pitch: experience, strengths, and the kind of role you are targeting.">{{ p.get('summary') or '' }}</textarea>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Job experience -->
+      <div class="frame">
+        <div class="frame-head"><svg class="ic" aria-hidden="true"><use href="#i-briefcase"/></svg>Job experience</div>
+        <div class="section-body">
+          <p class="section-hint">Add your roles, most recent first. <strong>Job title and company</strong> are required for each role you add.</p>
+          <div class="exp-list" id="exp-list"></div>
+          <div class="exp-empty" id="exp-empty" hidden>No roles yet — add your most recent role to get started.</div>
+          <button type="button" id="add-exp-btn" class="add-btn"><svg class="ic" aria-hidden="true"><use href="#i-briefcase"/></svg>Add experience</button>
+        </div>
+      </div>
+
+      <!-- Skills -->
+      <div class="frame">
+        <div class="frame-head"><svg class="ic" aria-hidden="true"><use href="#i-sparkles"/></svg>Skills</div>
+        <div class="section-body">
+          <p class="section-hint">Type a skill and press <strong>Enter</strong> or <strong>comma</strong> to add it, or paste a comma-separated list. Add at least one.</p>
+          <div class="form-field">
+            <label for="skills-input"><svg class="ic" aria-hidden="true"><use href="#i-sparkles"/></svg>Skills <span class="req">*</span></label>
+            <div class="tag-row">
+              <div class="tag-field" id="skills-field">
+                <input type="text" id="skills-input" name="skills-input" autocomplete="off" placeholder="e.g. Python, SQL, Docker">
+              </div>
+              <button type="button" id="skills-add-btn" class="tag-add-btn">Add skill</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Jobs you want searched -->
+      <div class="frame">
+        <div class="frame-head"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>Jobs you want searched</div>
+        <div class="section-body">
+          <p class="section-hint">These job titles become your search queries for finding matching roles. Type a title and press <strong>Enter</strong> or <strong>comma</strong> to add it, or paste a comma-separated list. Add at least one.</p>
+          <div class="form-field">
+            <label for="desired-input"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>Job titles <span class="req">*</span></label>
+            <div class="tag-row">
+              <div class="tag-field" id="desired-field">
+                <input type="text" id="desired-input" name="desired-input" autocomplete="off" placeholder="e.g. Software Engineer, DevOps Engineer">
+              </div>
+              <button type="button" id="desired-add-btn" class="tag-add-btn">Add job</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Job levels -->
+      <div class="frame">
+        <div class="frame-head"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg>Job levels</div>
+        <div class="section-body">
+          <p class="section-hint">Choose the seniority levels you want to see. Select at least one.</p>
+          <div class="levels" id="levels-list" role="group" aria-label="Job levels"></div>
+        </div>
+      </div>
+
+      <div class="save-bar">
+        <div class="save-status" id="save-status" role="status" aria-live="polite"></div>
+        <button type="submit" id="save-btn" class="save-btn">Save profile</button>
+      </div>
+    </form>
+  </div>
+
+</div>
+
+<script type="application/json" id="profile-data">{{ p|tojson }}</script>
+<script type="application/json" id="levels-data">{{ level_list|tojson }}</script>
+<script>
+(function(){
+  const profileDataEl = document.getElementById('profile-data');
+  const levelsDataEl = document.getElementById('levels-data');
+  let profile = {};
+  let levels = [];
+  try { profile = JSON.parse(profileDataEl.textContent || '{}') || {}; } catch (_) { profile = {}; }
+  try { levels = JSON.parse(levelsDataEl.textContent || '[]') || []; } catch (_) { levels = []; }
+  if (!Array.isArray(levels)) levels = [];
+
+  const form = document.getElementById('profile-form');
+  const alertBox = document.getElementById('profile-alert');
+  const errorBox = document.getElementById('form-error');
+  const saveBtn = document.getElementById('save-btn');
+  const saveStatus = document.getElementById('save-status');
+  const logoutBtn = document.getElementById('logout-btn');
+  const expList = document.getElementById('exp-list');
+  const expEmpty = document.getElementById('exp-empty');
+  const addExpBtn = document.getElementById('add-exp-btn');
+  const levelsList = document.getElementById('levels-list');
+  const fullNameInput = document.getElementById('full-name');
+  const headlineInput = document.getElementById('headline');
+  const locationInput = document.getElementById('location');
+  const phoneInput = document.getElementById('phone');
+  const summaryInput = document.getElementById('summary');
+  const defaultSaveLabel = saveBtn.textContent;
+  let expCounter = 0;
+
+  function showError(message, field){
+    errorBox.textContent = message;
+    errorBox.hidden = false;
+    if (field){
+      field.setAttribute('aria-invalid', 'true');
+      field.focus();
+    }
+    try { errorBox.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {}
+  }
+
+  function clearError(){
+    errorBox.textContent = '';
+    errorBox.hidden = true;
+    document.querySelectorAll('[aria-invalid="true"]').forEach(function(el){
+      el.removeAttribute('aria-invalid');
+    });
+  }
+
+  function setSaveStatus(message, kind){
+    saveStatus.textContent = message || '';
+    saveStatus.className = 'save-status' + (kind ? ' ' + kind : '');
+  }
+
+  function setPending(pending){
+    saveBtn.disabled = pending;
+    saveBtn.textContent = pending ? 'Saving\u2026' : defaultSaveLabel;
+    form.setAttribute('aria-busy', pending ? 'true' : 'false');
+  }
+
+  function setNavLinkEnabled(id, href, label, iconName, lockedTitle, enabled){
+    const current = document.getElementById(id);
+    if (!current) return;
+    const iconHtml = '<svg class="ic" aria-hidden="true"><use href="#i-' + iconName + '"/></svg>';
+    if (enabled && current.tagName !== 'A'){
+      const a = document.createElement('a');
+      a.className = 'nav-item';
+      a.id = id;
+      a.href = href;
+      a.innerHTML = iconHtml + label;
+      current.parentNode.replaceChild(a, current);
+    } else if (!enabled && current.tagName === 'A'){
+      const span = document.createElement('span');
+      span.className = 'nav-item disabled';
+      span.id = id;
+      span.setAttribute('aria-disabled', 'true');
+      span.title = lockedTitle;
+      span.innerHTML = iconHtml + label;
+      current.parentNode.replaceChild(span, current);
+    }
+  }
+
+  function setJobsLinkEnabled(enabled){
+    setNavLinkEnabled('jobs-link', '/', 'Jobs', 'briefcase', 'Complete your profile to unlock the jobs page', enabled);
+    setNavLinkEnabled('sources-link', '/sources', 'Sources', 'layers', 'Complete your profile to unlock the sources page', enabled);
+  }
+
+  function updateBanner(missing, isComplete){
+    alertBox.textContent = '';
+    if (isComplete){
+      alertBox.className = 'alert ok';
+      const strong = document.createElement('strong');
+      strong.textContent = 'Profile complete.';
+      alertBox.appendChild(strong);
+      alertBox.appendChild(document.createTextNode(' The jobs page and sources are unlocked — head to Jobs to start browsing.'));
+      alertBox.hidden = false;
+      return;
+    }
+    if (Array.isArray(missing) && missing.length){
+      alertBox.className = 'alert';
+      const strong = document.createElement('strong');
+      strong.textContent = 'Complete your profile to unlock the jobs page:';
+      alertBox.appendChild(strong);
+      const list = document.createElement('ul');
+      list.className = 'missing-list';
+      missing.forEach(function(item){
+        const li = document.createElement('li');
+        li.textContent = String(item);
+        list.appendChild(li);
+      });
+      alertBox.appendChild(list);
+      alertBox.hidden = false;
+      return;
+    }
+    alertBox.className = 'alert';
+    const strong = document.createElement('strong');
+    strong.textContent = 'Complete your profile to unlock the jobs page.';
+    alertBox.appendChild(strong);
+    alertBox.hidden = false;
+  }
+
+  // ---------- Tag / chip inputs ----------
+  function createTagInput(options){
+    const fieldEl = options.field;
+    const inputEl = options.input;
+    const addBtn = options.addBtn;
+    let values = [];
+
+    function normalize(raw){
+      return String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim();
+    }
+
+    function addTokens(tokens){
+      let added = false;
+      (tokens || []).forEach(function(token){
+        const value = normalize(token);
+        if (!value) return;
+        const duplicate = values.some(function(existing){
+          return existing.toLowerCase() === value.toLowerCase();
+        });
+        if (duplicate) return;
+        values.push(value);
+        added = true;
+      });
+      if (added) render();
+      return added;
+    }
+
+    function commitInput(){
+      const raw = inputEl.value;
+      inputEl.value = '';
+      if (!raw.trim()) return;
+      addTokens(raw.split(/[\n,]+/));
+    }
+
+    function render(){
+      fieldEl.querySelectorAll('.chip').forEach(function(chip){ chip.remove(); });
+      values.forEach(function(value, index){
+        const chip = document.createElement('span');
+        chip.className = 'chip';
+        const label = document.createElement('span');
+        label.className = 'chip-label';
+        label.textContent = value;
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'chip-remove';
+        remove.setAttribute('aria-label', 'Remove ' + value);
+        remove.textContent = '\u00d7';
+        remove.addEventListener('click', function(){
+          values.splice(index, 1);
+          render();
+          inputEl.focus();
+        });
+        chip.appendChild(label);
+        chip.appendChild(remove);
+        fieldEl.insertBefore(chip, inputEl);
+      });
+    }
+
+    inputEl.addEventListener('keydown', function(e){
+      if (e.key === 'Enter' || e.key === ','){
+        e.preventDefault();
+        commitInput();
+        return;
+      }
+      if (e.key === 'Backspace' && !inputEl.value && values.length){
+        values.pop();
+        render();
+      }
+    });
+
+    inputEl.addEventListener('input', function(){
+      if (inputEl.value.indexOf(',') === -1) return;
+      const parts = inputEl.value.split(',');
+      inputEl.value = parts.pop();
+      addTokens(parts);
+    });
+
+    inputEl.addEventListener('paste', function(e){
+      const clipboard = e.clipboardData || window.clipboardData;
+      if (!clipboard) return;
+      const text = clipboard.getData('text');
+      if (!text || !/[,\n]/.test(text)) return;
+      e.preventDefault();
+      const parts = text.split(/[\n,]+/);
+      parts[0] = inputEl.value + parts[0];
+      inputEl.value = '';
+      addTokens(parts);
+    });
+
+    addBtn.addEventListener('click', function(){
+      commitInput();
+      inputEl.focus();
+    });
+
+    arrayInit(options.initial);
+
+    function arrayInit(initial){
+      values = [];
+      addTokens(Array.isArray(initial) ? initial : []);
+      render();
+    }
+
+    return {
+      getValues: function(){
+        commitInput();
+        return values.slice();
+      },
+      input: inputEl
+    };
+  }
+
+  const skillsTags = createTagInput({
+    field: document.getElementById('skills-field'),
+    input: document.getElementById('skills-input'),
+    addBtn: document.getElementById('skills-add-btn'),
+    initial: profile.skills
+  });
+
+  const desiredTags = createTagInput({
+    field: document.getElementById('desired-field'),
+    input: document.getElementById('desired-input'),
+    addBtn: document.getElementById('desired-add-btn'),
+    initial: profile.desired_jobs
+  });
+
+  // ---------- Job levels ----------
+  function renderLevels(){
+    levelsList.textContent = '';
+    const selected = Array.isArray(profile.job_levels) ? profile.job_levels : [];
+    levels.forEach(function(level){
+      const value = String(level);
+      const option = document.createElement('label');
+      option.className = 'level-option';
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.name = 'job_levels';
+      checkbox.value = value;
+      checkbox.checked = selected.indexOf(value) !== -1;
+      const pill = document.createElement('span');
+      pill.className = 'level-pill';
+      pill.textContent = value;
+      option.appendChild(checkbox);
+      option.appendChild(pill);
+      levelsList.appendChild(option);
+    });
+  }
+  renderLevels();
+
+  // ---------- Experience ----------
+  function renumberExperiences(){
+    const cards = expList.querySelectorAll('.exp-card');
+    cards.forEach(function(card, index){
+      const title = card.querySelector('.exp-card-title');
+      if (title) title.textContent = 'Role ' + (index + 1);
+    });
+    expEmpty.hidden = cards.length > 0;
+  }
+
+  function makeInput(type, id, className, placeholder, value){
+    const input = document.createElement('input');
+    input.type = type;
+    input.id = id;
+    input.className = className;
+    if (placeholder) input.placeholder = placeholder;
+    input.value = value == null ? '' : String(value);
+    return input;
+  }
+
+  function makeField(labelText, required, inputEl, extraClass){
+    const wrap = document.createElement('div');
+    wrap.className = 'form-field' + (extraClass ? ' ' + extraClass : '');
+    const label = document.createElement('label');
+    label.setAttribute('for', inputEl.id);
+    label.appendChild(document.createTextNode(labelText));
+    if (required){
+      const req = document.createElement('span');
+      req.className = 'req';
+      req.textContent = ' *';
+      label.appendChild(req);
+    }
+    wrap.appendChild(label);
+    wrap.appendChild(inputEl);
+    return wrap;
+  }
+
+  function addExperienceRow(data, shouldFocus){
+    data = data || {};
+    expCounter++;
+    const uid = 'exp-' + expCounter;
+    const card = document.createElement('div');
+    card.className = 'exp-card';
+
+    const head = document.createElement('div');
+    head.className = 'exp-card-head';
+    const title = document.createElement('span');
+    title.className = 'exp-card-title';
+    title.textContent = 'Role';
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'remove-btn';
+    removeBtn.textContent = 'Remove';
+    head.appendChild(title);
+    head.appendChild(removeBtn);
+    card.appendChild(head);
+
+    const grid = document.createElement('div');
+    grid.className = 'form-grid';
+
+    const jobTitle = makeInput('text', uid + '-title', 'exp-title', 'e.g. Software Engineer', data.job_title);
+    jobTitle.autocomplete = 'organization-title';
+    const company = makeInput('text', uid + '-company', 'exp-company', 'e.g. Safaricom', data.company);
+    company.autocomplete = 'organization';
+    const location = makeInput('text', uid + '-location', 'exp-location', 'e.g. Nairobi, Kenya', data.location);
+    const startDate = makeInput('text', uid + '-start', 'exp-start', 'e.g. Jan 2022', data.start_date);
+    const endDate = makeInput('text', uid + '-end', 'exp-end', 'e.g. Dec 2024', data.end_date);
+
+    grid.appendChild(makeField('Job title', true, jobTitle));
+    grid.appendChild(makeField('Company', true, company));
+    grid.appendChild(makeField('Location', false, location));
+    grid.appendChild(makeField('Start date', false, startDate));
+    grid.appendChild(makeField('End date', false, endDate));
+
+    const currentWrap = document.createElement('div');
+    currentWrap.className = 'form-field current-field';
+    const currentLabel = document.createElement('label');
+    currentLabel.className = 'checkbox-label';
+    currentLabel.setAttribute('for', uid + '-current');
+    const currentCheck = document.createElement('input');
+    currentCheck.type = 'checkbox';
+    currentCheck.id = uid + '-current';
+    currentCheck.className = 'exp-current';
+    currentCheck.checked = !!data.is_current;
+    const currentText = document.createElement('span');
+    currentText.textContent = 'Current role';
+    currentLabel.appendChild(currentCheck);
+    currentLabel.appendChild(currentText);
+    currentWrap.appendChild(currentLabel);
+    grid.appendChild(currentWrap);
+
+    function syncCurrent(){
+      const isCurrent = currentCheck.checked;
+      endDate.disabled = isCurrent;
+      endDate.placeholder = isCurrent ? 'Present' : 'e.g. Dec 2024';
+      if (isCurrent) endDate.value = '';
+    }
+
+    const description = document.createElement('textarea');
+    description.id = uid + '-desc';
+    description.className = 'exp-desc';
+    description.rows = 3;
+    description.placeholder = 'Key responsibilities, achievements and impact.';
+    description.value = data.description == null ? '' : String(data.description);
+    grid.appendChild(makeField('Description / achievements', false, description, 'full'));
+
+    card.appendChild(grid);
+    expList.appendChild(card);
+
+    currentCheck.addEventListener('change', syncCurrent);
+    syncCurrent();
+
+    removeBtn.addEventListener('click', function(){
+      card.remove();
+      renumberExperiences();
+    });
+
+    renumberExperiences();
+    if (shouldFocus) jobTitle.focus();
+  }
+
+  const initialExperiences = Array.isArray(profile.experiences) ? profile.experiences : [];
+  if (initialExperiences.length){
+    initialExperiences.forEach(function(exp){ addExperienceRow(exp, false); });
+  } else {
+    addExperienceRow({}, false);
+  }
+
+  addExpBtn.addEventListener('click', function(){
+    addExperienceRow({}, true);
+  });
+
+  // Clear invalid state as the user edits.
+  form.addEventListener('input', function(e){
+    if (e.target && e.target.matches && e.target.matches('[aria-invalid="true"]')){
+      e.target.removeAttribute('aria-invalid');
+    }
+  });
+  form.addEventListener('change', function(e){
+    if (e.target && e.target.matches && e.target.matches('[aria-invalid="true"]')){
+      e.target.removeAttribute('aria-invalid');
+    }
+  });
+
+  function collectExperiences(){
+    return Array.prototype.slice.call(expList.querySelectorAll('.exp-card')).map(function(card){
+      const isCurrent = card.querySelector('.exp-current').checked;
+      const endInput = card.querySelector('.exp-end');
+      return {
+        job_title: card.querySelector('.exp-title').value.trim(),
+        company: card.querySelector('.exp-company').value.trim(),
+        location: card.querySelector('.exp-location').value.trim(),
+        start_date: card.querySelector('.exp-start').value.trim(),
+        end_date: isCurrent ? '' : endInput.value.trim(),
+        is_current: isCurrent,
+        description: card.querySelector('.exp-desc').value
+      };
+    });
+  }
+
+  function collectJobLevels(){
+    return Array.prototype.slice.call(levelsList.querySelectorAll('input[type="checkbox"]:checked')).map(function(cb){
+      return cb.value;
+    });
+  }
+
+  function collectPayload(){
+    return {
+      full_name: fullNameInput.value.trim(),
+      headline: headlineInput.value.trim(),
+      location: locationInput.value.trim(),
+      phone: phoneInput.value.trim(),
+      summary: summaryInput.value,
+      desired_jobs: desiredTags.getValues(),
+      job_levels: collectJobLevels(),
+      experiences: collectExperiences(),
+      skills: skillsTags.getValues()
+    };
+  }
+
+  function validate(payload){
+    const cards = expList.querySelectorAll('.exp-card');
+    for (let i = 0; i < payload.experiences.length; i++){
+      const ex = payload.experiences[i];
+      const hasAny = ex.job_title || ex.company || ex.location || ex.start_date || ex.end_date || ex.description || ex.is_current;
+      if (!hasAny) continue;
+      if (!ex.job_title || !ex.company){
+        const card = cards[i];
+        const field = !ex.job_title ? card.querySelector('.exp-title') : card.querySelector('.exp-company');
+        showError('Role ' + (i + 1) + ' needs both a job title and a company.', field);
+        return false;
+      }
+    }
+    if (!payload.desired_jobs.length){
+      showError('Add at least one job title you want searched.', desiredTags.input);
+      return false;
+    }
+    if (!payload.skills.length){
+      showError('Add at least one skill.', skillsTags.input);
+      return false;
+    }
+    if (!payload.job_levels.length){
+      const firstLevel = levelsList.querySelector('input[type="checkbox"]');
+      showError('Select at least one job level.', firstLevel);
+      return false;
+    }
+    return true;
+  }
+
+  form.addEventListener('submit', async function(e){
+    e.preventDefault();
+    if (saveBtn.disabled) return;
+    clearError();
+    setSaveStatus('');
+    const payload = collectPayload();
+    if (!validate(payload)) return;
+    setPending(true);
+    try {
+      const resp = await fetch('/api/profile', {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (resp.status === 401){
+        window.location.href = '/login';
+        return;
+      }
+      let data = null;
+      try { data = await resp.json(); } catch (_) {}
+      if (!resp.ok){
+        let fallback = 'Unable to save your profile. Please try again.';
+        if (resp.status === 400) fallback = 'Please check your profile details and try again.';
+        showError((data && data.error) || fallback);
+        setPending(false);
+        return;
+      }
+      if (!data || data.ok !== true){
+        showError((data && data.error) || 'Unable to save your profile. Please try again.');
+        setPending(false);
+        return;
+      }
+      const savedProfile = data.profile || {};
+      const completed = data.completed != null ? !!data.completed : !!savedProfile.completed;
+      if (completed && data.redirect){
+        window.location.href = data.redirect;
+        return;
+      }
+      const nextMissing = Array.isArray(data.missing)
+        ? data.missing
+        : (Array.isArray(savedProfile.missing) ? savedProfile.missing : []);
+      updateBanner(nextMissing, completed);
+      setJobsLinkEnabled(completed);
+      setPending(false);
+      if (completed){
+        setSaveStatus('Profile saved.', 'ok');
+      } else {
+        setSaveStatus('Profile saved \u2014 complete the remaining sections to unlock jobs.', 'ok');
+      }
+    } catch (err){
+      showError('Unable to reach the server. Check your connection and try again.');
+      setPending(false);
+    }
+  });
+
+  logoutBtn.addEventListener('click', async function(){
+    logoutBtn.disabled = true;
+    try {
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+    } catch (_) {}
+    window.location.href = '/login';
+  });
+})();
+</script>
+</body>
+</html>

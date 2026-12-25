@@ -1,0 +1,249 @@
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from app import create_app  # noqa: E402
+from app.classification import job_level_for, job_type_for  # noqa: E402
+from app.db import init_db  # noqa: E402
+
+
+TEST_PROFILE = {
+    "full_name": "Amina Wanjiku",
+    "headline": "Software Engineer",
+    "location": "Nairobi",
+    "desired_jobs": ["Software Engineer"],
+    "job_levels": ["Mid level", "Senior"],
+    "experiences": [
+        {
+            "job_title": "Software Engineer",
+            "company": "Acme",
+            "location": "Nairobi",
+            "start_date": "2022-01",
+            "end_date": "",
+            "is_current": True,
+            "description": "Built APIs.",
+        }
+    ],
+    "skills": ["Python", "SQL"],
+}
+
+
+@pytest.fixture
+def db_path(tmp_path):
+    return str(tmp_path / "jobs.db")
+
+
+@pytest.fixture
+def app(db_path):
+    application = create_app(db_path=db_path, secret_key="test-secret-key")
+    application.config.update(TESTING=True, PROPAGATE_EXCEPTIONS=True)
+    return application
+
+
+@pytest.fixture
+def client(app):
+    return app.test_client()
+
+
+def register(client, email="ada@example.com", complete=True):
+    resp = client.post(
+        "/api/auth/register",
+        json={"email": email, "password": "password123", "name": "Ada"},
+    )
+    if resp.status_code == 201 and complete:
+        assert client.put("/api/profile", json=TEST_PROFILE).status_code == 200
+    return resp
+
+
+def insert_job(db_path, url, title, source="TestBoard", location="Nairobi",
+               date_posted="2026-12-20", description="Build systems", last_seen="2026-12-25T08:00:00"):
+    init_db(db_path)
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        """INSERT INTO jobs
+           (url, job_id, title, company, location, date_posted, source, description, first_seen, last_seen)
+           VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (url, title, "Acme", location, date_posted, source, description, last_seen, last_seen),
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_job_level_and_type_classification():
+    assert job_level_for("Senior Backend Engineer") == "Senior"
+    assert job_level_for("Junior Software Developer") == "Junior"
+    assert job_level_for("Software Development Intern") == "Internship"
+    assert job_level_for("Engineering Manager") == "Manager"
+    assert job_level_for("Lead Software Engineer") == "Lead / Principal"
+    assert job_level_for("Software Engineer") == "Mid level"
+
+    assert job_type_for("Senior Backend Engineer") == "Backend"
+    assert job_type_for("Frontend Software Engineer") == "Frontend"
+    assert job_type_for("Full-stack Developer") == "Full Stack"
+    assert job_type_for("Senior Mobile & Platform Engineer - iOS/Android") == "Mobile"
+    assert job_type_for("DevOps Engineer") == "DevOps / Cloud"
+    assert job_type_for("Senior Data Engineer") == "Data"
+    assert job_type_for("Machine Learning Engineer") == "AI / ML"
+    assert job_type_for("Quality Assurance (QA) & DevOps Engineer") == "QA / Testing"
+    assert job_type_for("Information Technology Support Associate") == "IT Support"
+    assert job_type_for("UI/UX Designer") == "Design / UX"
+    assert job_type_for("Software Engineer - Remote") == "Software Engineering"
+    assert job_type_for("Area Trade Developer") == "Other"
+
+
+def test_jobs_api_includes_level_and_type(client, db_path):
+    register(client)
+    insert_job(db_path, "https://example.com/1", "Senior Backend Engineer", source="GoogleJobs")
+    insert_job(db_path, "https://example.com/2", "Junior Frontend Developer", source="Fuzu")
+    jobs = client.get("/api/jobs").get_json()
+    by_url = {j["url"]: j for j in jobs}
+    assert by_url["https://example.com/1"]["job_level"] == "Senior"
+    assert by_url["https://example.com/1"]["job_type"] == "Backend"
+    assert by_url["https://example.com/2"]["job_level"] == "Junior"
+    assert by_url["https://example.com/2"]["job_type"] == "Frontend"
+
+
+def test_sources_page_and_api(db_path, app):
+    register_c = app.test_client()
+    assert register(register_c, email="sources@example.com").status_code == 201
+    insert_job(db_path, "https://example.com/1", "Senior Backend Engineer", source="GoogleJobs",
+               date_posted="2026-12-01", last_seen="2026-12-25T08:00:00")
+    insert_job(db_path, "https://example.com/2", "Junior Frontend Developer", source="Fuzu",
+               date_posted="2026-12-10", last_seen="2026-12-25T08:00:00")
+    insert_job(db_path, "https://example.com/3", "Data Engineer", source="GoogleJobs",
+               date_posted="2026-12-05", last_seen="2026-12-25T08:00:00")
+
+    assert register_c.post(
+        "/api/status", json={"url": "https://example.com/1", "status": "applied"}
+    ).status_code == 200
+    assert register_c.post(
+        "/api/status", json={"url": "https://example.com/3", "status": "ignored"}
+    ).status_code == 200
+
+    payload = register_c.get("/api/sources").get_json()
+    assert payload["summary"]["total_jobs"] == 3
+    assert payload["summary"]["source_count"] == 2
+    assert payload["summary"]["earliest"] == "2026-12-01"
+    assert payload["summary"]["latest"] == "2026-12-10"
+    assert payload["summary"]["run_at"] == "2026-12-25T08:00:00"
+    assert payload["sources"][0]["name"] == "GoogleJobs"
+    assert payload["sources"][0]["count"] == 2
+    assert payload["sources"][0]["applied"] == 1
+    assert payload["sources"][0]["ignored"] == 1
+    assert payload["sources"][0]["share"] == 66.7
+    assert payload["sources"][1]["name"] == "Fuzu"
+
+    page = register_c.get("/sources")
+    assert page.status_code == 200
+    html = page.get_data(as_text=True)
+    assert "GoogleJobs" in html
+    assert "Fuzu" in html
+    assert "Current run" in html
+    assert "/?source=Fuzu" in html
+
+
+def test_sources_requires_auth_and_complete_profile(client):
+    assert client.get("/api/sources").status_code == 401
+    assert client.get("/sources").status_code == 302
+    assert "/login" in client.get("/sources").headers["Location"]
+
+    register(client, complete=False)
+    assert client.get("/api/sources").status_code == 403
+    assert client.get("/api/sources").get_json()["needs_profile"] is True
+    assert client.get("/sources").status_code == 302
+    assert "/profile" in client.get("/sources").headers["Location"]
+
+
+def test_jobs_page_markup_has_tabs_filters_and_actions(client, db_path):
+    register(client)
+    html = client.get("/").get_data(as_text=True)
+    assert "Applied Jobs" in html
+    assert "Ignored Jobs" in html
+    assert "Generate CV" in html
+    assert "Job posting" in html
+    assert 'id="level-filter"' in html
+    assert 'id="type-filter"' in html
+    assert 'id="remembered-list"' in html
+    assert 'href="/sources"' in html
+    # Sources chart/overview moved to /sources.
+    assert "Jobs per source" not in html
+    assert "Top sources by volume" not in html
+
+
+def test_saved_searches_crud_and_isolation(app, db_path):
+    a = app.test_client()
+    assert register(a, email="a@example.com").status_code == 201
+    b = app.test_client()
+    assert register(b, email="b@example.com").status_code == 201
+
+    empty = a.get("/api/saved-searches").get_json()
+    assert empty == {"searches": []}
+
+    created = a.post("/api/saved-searches", json={
+        "q": "python", "source": "GoogleJobs", "location": "Nairobi",
+        "level": "Senior", "type": "Backend", "tab": "applied",
+    })
+    assert created.status_code == 200
+    search = created.get_json()["search"]
+    assert search["label"] == '"python" · Backend · Senior · GoogleJobs · Nairobi · Applied Jobs'
+    assert search["query"] == {
+        "q": "python", "source": "GoogleJobs", "location": "Nairobi",
+        "level": "Senior", "type": "Backend", "tab": "applied",
+    }
+
+    # Same normalized query upserts instead of duplicating.
+    again = a.post("/api/saved-searches", json={
+        "q": "  python ", "source": "GoogleJobs", "location": "Nairobi",
+        "level": "Senior", "type": "Backend", "tab": "applied",
+    })
+    assert again.status_code == 200
+    assert again.get_json()["search"]["id"] == search["id"]
+    assert len(a.get("/api/saved-searches").get_json()["searches"]) == 1
+
+    second = a.post("/api/saved-searches", json={"type": "Backend"})
+    assert second.status_code == 200
+    listed = a.get("/api/saved-searches").get_json()["searches"]
+    assert [s["query"] for s in listed] == [{"type": "Backend"}, search["query"]]
+
+    # Other users don't see or delete another user's saved searches.
+    assert b.get("/api/saved-searches").get_json() == {"searches": []}
+    assert b.delete(f"/api/saved-searches/{search['id']}").status_code == 404
+
+    deleted = a.delete(f"/api/saved-searches/{search['id']}")
+    assert deleted.status_code == 200
+    assert [s["query"] for s in a.get("/api/saved-searches").get_json()["searches"]] == [{"type": "Backend"}]
+
+
+def test_saved_searches_validation_and_gating(client):
+    assert client.get("/api/saved-searches").status_code == 401
+    register(client, complete=False)
+    assert client.get("/api/saved-searches").status_code == 403
+    assert client.post("/api/saved-searches", json={"type": "Backend"}).status_code == 403
+
+    client.post("/api/auth/logout")
+    register(client, email="full@example.com", complete=True)
+    assert client.post("/api/saved-searches", data="not json", content_type="application/json").status_code == 400
+    assert client.post("/api/saved-searches", json={}).status_code == 400
+    assert client.post("/api/saved-searches", json={"source": "all", "tab": "all"}).status_code == 400
+    assert client.post("/api/saved-searches", json={"tab": "bogus"}).status_code == 400
+    assert client.post("/api/saved-searches", json={"q": ["bad"]}).status_code == 400
+    assert client.delete("/api/saved-searches/999").status_code == 404
+
+
+def test_job_detail_uses_classified_badges_and_job_posting_button(client, db_path):
+    register(client)
+    url = "https://example.com/detail"
+    insert_job(db_path, url, "Senior Backend Engineer", source="GoogleJobs")
+    resp = client.get("/job?url=" + url)
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert "Job posting" in html
+    assert "Senior" in html and "Backend" in html
+    assert "Generate CV, cover letter &amp; email" in html
+    assert 'href="/sources"' in html

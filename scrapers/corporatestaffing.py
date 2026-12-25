@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from bs4 import BeautifulSoup
 from .base import ScraperBase
 from .scanned_pages import compute_url_hash, is_page_unchanged, mark_page_scanned
+from .utils import get_job_id
 
 lgr = logging.getLogger()
 
@@ -101,20 +102,26 @@ class CorporateStaffing(ScraperBase):
         seen_urls = {}
         for page in range(1, max_to_scan + 1):
             page_url = self._page_url(page)
-            url_hash = compute_url_hash([page_url])
-            if is_page_unchanged(self.name, page_url, url_hash):
-                lgr.info(f"  Page {page}: unchanged, skipping")
-                continue
-
             soup = self._fetch_page_soup(page_url)
             if not soup:
                 break
 
-            mark_page_scanned(self.name, page_url, url_hash)
-
             items = soup.find_all('li', class_='entry-list-item')
             if not items:
                 break
+
+            page_urls = []
+            for item in items:
+                a = item.select_one('h2.entry-title a') or item.find('a', href=True)
+                if a and a.get('href') and '/job/' in a['href']:
+                    page_urls.append(a['href'])
+
+            url_hash = compute_url_hash(page_urls)
+            if is_page_unchanged(self.name, page_url, url_hash):
+                lgr.info(f"  Page {page}: unchanged, skipping")
+                continue
+
+            mark_page_scanned(self.name, page_url, url_hash)
 
             count = 0
             for item in items:
@@ -127,6 +134,9 @@ class CorporateStaffing(ScraperBase):
 
                 url = a.get('href', '')
                 if url in seen_urls:
+                    continue
+                # The IT category also mixes in career-advice blog posts under /YYYY/MM/.
+                if '/job/' not in url:
                     continue
 
                 title = a.get_text(strip=True)
@@ -147,7 +157,8 @@ class CorporateStaffing(ScraperBase):
                 seen_urls[url] = {
                     'title': title, 'company': company, 'location': '',
                     'url': url, 'date_posted': date_posted, 'source': self.name,
-                    'description': description, 'job_id': '',
+                    'description': description,
+                    'job_id': get_job_id(url, self.name) or '',
                 }
                 count += 1
 

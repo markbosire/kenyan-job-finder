@@ -1,162 +1,257 @@
-# Kenyan Job Finder
+# Wueh!
 
-Aggregates tech jobs from Kenyan job boards + LinkedIn into a single SQLite DB, with a REST API + web UI for browsing and tracking applied/ignored status.
+Aggregates tech/professional jobs from Kenyan job boards, ATS feeds and LinkedIn into one SQLite database, with a Flask web app for accounts, per-user application tracking, job detail pages and AI-generated application kits (ATS-friendly CV PDF, cover letter PDF and application email).
 
-## Requirements
+## Stack
 
-- **Python 3.10+**
-- **Chrome/Chromium** (for CDP-based scrapers: GoogleJobs, Fuzu, CodingKenya, PigiaMe)
-
----
+- **Web**: Flask + Flask-Login + waitress, session auth (scrypt password hashes)
+- **DB**: SQLite (WAL mode) at `data/jobs.db`
+- **Scraping**: requests/BeautifulSoup/lxml + public RSS/JSON/ATS APIs, short-lived headless Playwright for Google Jobs (no persistent CDP needed), JobSpy + LinkedIn guest endpoints, `nodriver` headless (private Xvfb optional) for WAF-protected UNICEF/WhatJobs/ReliefWeb, optional `camoufox`
+- **AI**: Gemini (primary) → Groq → OpenRouter free tiers with SQLite-backed rate limiting and caching; `fpdf2` for PDFs
 
 ## Setup
 
-### Linux
-
 ```bash
-# 1. Clone & enter
 git clone https://github.com/markbosire/kenyan-job-finder.git jobscraper
 cd jobscraper
 
-# 2. Create virtualenv & activate
 python3 -m venv .venv
-source .venv/bin/activate
+source .venv/bin/activate              # Windows: .venv\Scripts\activate
 
-# 3. Install Python packages
 pip install --upgrade pip
 pip install --only-binary :all: -r requirements.txt
+playwright install chromium            # only needed for Google Jobs Playwright fallback
 
-# 4. Install Playwright browser binaries
-playwright install chromium
-
-# 5. (Optional) Install Chrome/Chromium for CDP
-# Debian/Ubuntu:
-sudo apt update && sudo apt install -y chromium-browser
-# Fedora:
-sudo dnf install -y chromium
-# Arch:
-sudo pacman -S chromium
-
-# 6. Verify
-python run.py --help
+# System browser required for Playwright/nodriver (Debian/Ubuntu example)
+sudo apt update && sudo apt install -y chromium-browser xvfb
 ```
 
-### Windows
-
-```powershell
-# 1. Clone & enter
-git clone https://github.com/markbosire/kenyan-job-finder.git jobscraper
-cd jobscraper
-
-# 2. Create virtualenv & activate
-python -m venv .venv
-.venv\Scripts\activate
-
-# 3. Install Python packages
-pip install --upgrade pip
-pip install --only-binary :all: -r requirements.txt
-
-# 4. Install Playwright browser binaries
-playwright install chromium
-
-# 5. Install Chrome
-# Download from https://www.google.com/chrome/ and install normally
-
-# 6. Verify
-python run.py --help
-```
-
----
-
-## How to Use
-
-### 1. Run scrapers
+Copy `.env.example` to `.env`, fill in keys, and lock it down:
 
 ```bash
-# Activate virtualenv first (if not already)
-source .venv/bin/activate         # Linux
-.venv\Scripts\activate            # Windows
-
-# Scrape with default keywords (22 tech roles), 7-day cutoff
-python run.py
-
-# Custom keywords
-python run.py --keywords "python developer,devops engineer" --days 14
-
-# Non-tech keywords (skip CorporateStaffing & CodingKenya — they dump all jobs)
-python run.py --nontech --keywords "sales,marketing,accountant" --days 7
-
-# Skip LinkedIn (faster, only Kenyan boards)
-python run.py --skip-jobspy
-
-# Skip Kenyan boards (LinkedIn only)
-python run.py --skip-kenya
+cp .env.example .env
+chmod 600 .env
 ```
 
-What happens:
-- Scrapers run in order: GoogleJobs → Fuzu → MyJobMag → CorporateStaffing → JobWebKenya → CodingKenya → PigiaMe → Jobiglo → BrighterMonday
-- Each scraper fetches listing pages, extracts job cards, filters by date (last 7 days) and keyword match
-- Results are merged, deduplicated, and stored in `data/jobs.db`
-- Old jobs (>7 days) and blocked sources (BeBee, WhatJobs, CosmoQuick) are automatically cleaned
+Required env vars:
 
-### 2. Start the web UI
+- `SECRET_KEY` — long random string for Flask sessions (`python -c "import secrets; print(secrets.token_hex(32))"`)
+- `GEMINI_API_KEY`, optional `GROQ_API_KEY`, optional `OPENROUTER_API_KEY` — free-tier AI keys
+- `SESSION_COOKIE_SECURE=1` when serving over HTTPS
+
+`app/ai.py` loads `.env` from the repo root. When launching the server manually you can also `set -a; . ./.env; set +a` before `python api.py`.
+
+## Run
 
 ```bash
+# 1. Scrape jobs into ./data/jobs.db
+python run.py --days 30
+python run.py --keywords "software developer,python,devops" --days 30
+python run.py --skip-jobspy        # Kenyan sources only
+python run.py --skip-kenya         # LinkedIn/JobSpy only
+python run.py --nontech --keywords "sales,marketing,accountant" --days 30
+
+# 2. Start web app (loads .env; set SECRET_KEY in environment or source .env)
+set -a; . ./.env; set +a
 python api.py --port 9090
+
+# 3. Tests
+.venv/bin/python -m pytest -q
 ```
 
-Open http://127.0.0.1:9090 in your browser. You can:
-- Browse all jobs with search, source, and location filters
-- Mark jobs as **Applied** or **Ignored** (persisted in DB)
-- Filter by status tab (All / Applied / Ignored)
+Open http://127.0.0.1:9090 — you will be redirected to sign in/register.
 
-### 3. Scrape again later
+## Accounts & auth
 
-```bash
-python run.py
-```
+- `POST /api/auth/register` `{email, password, name?}` — creates account and signs in (201)
+- `POST /api/auth/login` `{email, password}` — signs in
+- `POST /api/auth/logout` — signs out
+- `GET /api/auth/me` — current user or 401
+- `GET /api/health` — public health check
 
-Re-runs are safe — only new/updated jobs are upserted. Old jobs stay in the DB unless they exceed the age limit.
+Auth uses Werkzeug scrypt hashes and a 30-day `HttpOnly`, `SameSite=Lax` cookie (`kjf_session`). No email verification/notification flows by design. All other `/api/*` routes return JSON `401` when signed out. Each account has its own `job_status` rows (applied/ignored); the legacy global status table is migrated to the earliest user if present.
 
----
+## Profile & onboarding
+
+Every account must complete `/profile` before the jobs home (`/`), sources page (`/sources`) or job APIs unlock. Incomplete users are redirected to `/profile`; `/api/jobs`, `/api/status`, `/api/sources`, `/api/saved-searches`, `/job`, `/api/jobs/generate`, and artifacts return `403 {"needs_profile": true}` until complete.
+
+The profile has four required sections (completion requires at least one item in each):
+
+- **Job experience** — repeatable entries: job title, company, location, start/end dates, current-role flag, description.
+- **Skills** — tag list (e.g. Python, Flask, SQL).
+- **Jobs you want searched** — desired job titles/keywords that will drive per-user queries.
+- **Job levels** — fixed options used in queries: `Internship`, `Entry level`, `Junior`, `Mid level`, `Senior`, `Lead / Principal`, `Manager`, `Director / Executive`.
+- Optional basics: full name, headline, location, phone, summary.
+
+API:
+
+- `GET /profile` — profile page (login required)
+- `GET /api/profile` → `{profile: {...}, options: {job_levels: [...]}}` (`profile.completed`, `profile.missing`)
+- `PUT`/`POST /api/profile` — replace profile/experiences/skills transactionally; validates and returns `{ok, profile, completed, missing, redirect}` where `redirect` is `/` once complete else `/profile`.
+
+Data layer (`app/profile.py` + `app/db.py`): `user_profiles(user_id PK, full_name, headline, location, phone, summary, desired_jobs JSON, job_levels JSON, timestamps)`, `user_experiences(...)` and `user_skills(...)` ordered lists. This is the per-user foundation for future custom search pipelines; jobs home/UI stays gated until a complete profile exists.
+
+## Job pages & AI application kit
+
+Every job in the dashboard links to `/job?url=<job url>` (login required), which shows the full description and a **Generate CV, cover letter & email** button.
+
+- Candidate profile: **fictional placeholder** in `app/candidate_profile.py` (Amina Wanjiku, Full-Stack Software Engineer) — replace with real profile data later.
+- One AI call produces: tailored ATS-friendly CV content, tailored cover letter, and a short application email saying the CV and cover letter are attached.
+- `fpdf2` renders single-column, selectable-text, no-tables/graphics PDFs (Helvetica, Latin-1 sanitised) under `data/generated/user_<uid>/<hash>/cv.pdf` and `cover_letter.pdf`.
+- Results are cached per `(user, job)`; clicking **Regenerate** sends `force: true` to create a new version (counts against quota).
+- Endpoints:
+  - `GET /job?url=...` — job detail page
+  - `POST /api/jobs/generate` `{url, force?}` → `{ok, cached, cv:{text,pdf_url}, cover_letter:{text,pdf_url}, email:{subject,body}, provider, model, generated_at, limits:{user_remaining_today}}`
+  - `GET /api/jobs/artifacts/<id>/cv.pdf` and `/cover_letter.pdf` — owner-only downloads
+- Existing dashboard routes: `GET /api/jobs`, `GET /api/status`, `POST /api/status` (`{url, status}` where status is `applied`/`ignored`/null), `PUT /api/status`, `DELETE /api/status/<url>`.
+
+### Direct posting links (server-side cache)
+
+Aggregator search/detail pages often add a hop before the employer/ATS posting. `app/direct_links.py` resolves the most direct **public** posting URL and caches it on the job row:
+
+- `jobs.direct_url`, `jobs.direct_url_status`, `jobs.direct_url_resolved_at` (added by `init_db_conn` migration).
+- `GET /api/jobs` exposes `direct_url` (always usable; falls back to `url`), `direct_url_status`, and `direct_url_resolved`; `/job` and the Jobs page **Job posting** button use `direct_url`.
+- Extraction: public HTTP fetch only (no logins, cookies, CAPTCHA solving or paywall bypass), then `JobPosting` JSON-LD (`url`/`sameAs`/`applyUrl`/`potentialAction`), embedded `applyUrl`/`direct_url` keys, meta-refresh/canonical/og:url, and apply/original-posting anchor text with redirect-wrapper unwrapping, tracking-param stripping, and up to 2 public hops. Social/share/auth/signup links and maps/search pages are ignored. LinkedIn uses its public guest `jobPosting` endpoint; ATS hosts (Greenhouse, Ashby, Workday, Taleo, BambooHR, careers-page, etc.) are treated as terminal.
+- Statuses: `resolved` (external direct URL cached), `direct` (stored URL is already the posting; fallback), `login_required`, `blocked` (401/403/429/bot), `unresolved` (e.g. Google Jobs JS search URL), `error`.
+- Google Jobs search URLs need JS/unblocked egress, so batch resolution matches them against other sources by normalized title+company (using their direct URL when resolved); unmatched ones fall back to the Google URL.
+- Fresh results are cached (`direct_url_resolved_at`) and skipped for 14 days (blocked/error retried after 1 day); `--force-links` re-resolves.
+- Jobiglo is an active source again: its public job page exposes an outbound **Apply now** link, so the resolver caches that final external destination (e.g. CampusBiz, CorporateStaffing/Palladium CSOD, BrighterMonday, LinkedIn, ATS portals) instead of sending users to the Jobiglo page first; only pages with no external link remain Jobiglo fallbacks.
+- CLI: `python maintenance.py --resolve-links [--force-links] [--link-source Source] [--link-limit N] [--workers 6] [--dry-run]`. `run.py` runs it after storing jobs and `cron.sh` also runs it daily.
+- Live production pass after re-adding Jobiglo (304 jobs, 14 sources): **95 resolved** direct/ATS links (incl. 9 Google cross-source matches and 48 Jobiglo outbound links), **78 already-direct source pages**, **6 blocked** (LinkedIn 429), **1 error** (stale WorkAfro 404), **124 Google Jobs search URLs** kept as fallback. Jobiglo: **48/56** resolved to external partner boards/ATS, **8 direct fallback**.
+
+**Login boundary:** the resolver does not store or replay user login sessions/cookies for third-party sites. Where a source gates apply links behind an account (e.g. BrighterMonday/Fuzu/LinkedIn sign-in), it marks the result and falls back to the public posting URL rather than bypassing the gate.
+
+### Jobs dashboard, filters & saved searches
+
+- **Jobs home (`/`)** contains only the job tracker tabs, filters, and results. Tabs are **All Jobs** (unstatused), **Applied Jobs**, and **Ignored Jobs** with live counts; job cards have **Generate CV** (opens `/job?url=...`), **Job posting** (opens the resolved direct posting URL when one is cached, otherwise the stored source URL), and Applied/Ignore toggles.
+- **Filters**: search, source, location, **job level**, and **job type** (Backend, Frontend, Full Stack, Mobile, DevOps / Cloud, Data, AI / ML, QA / Testing, Security, IT Support, Design / UX, Product / Project, Software Engineering, Other). `job_level` and `job_type` are derived per job in `app/classification.py` and included in `GET /api/jobs`.
+- **Remembered filters**: filter state is synced to URL query params (`tab`, `q`, `source`, `location`, `level`, `type`), persisted per user in `localStorage`, and distinct active queries are saved server-side so they can be restored from the **Remembered searches** chips (including across browsers).
+  - `GET /api/saved-searches` → `{searches: [{id, label, query, created_at, updated_at}]}`
+  - `POST /api/saved-searches` with filter JSON (e.g. `{q, source, location, level, type, tab}`) — upserts the normalized query; empty/all-default queries are rejected.
+  - `DELETE /api/saved-searches/<id>` — forget a saved search (owner only).
+  - Table: `saved_searches(id, user_id, label, query_json, created_at, updated_at, UNIQUE(user_id, query_json))`, pruned to the 12 most recent per user.
+- **Sources page (`/sources`)**: shows the sources in the current run — total/earliest/latest run stats, per-source job totals + share bars, applied/ignored counts for the user, posted-date ranges, and a **View jobs** link that opens `/?source=<name>`. JSON equivalent: `GET /api/sources` → `{summary: {...}, sources: [...]}`.
+- **UI**: grid/bordered theme with inline SVG icons, refreshed sage palette, coloured job meta chips (company/location/date/level/type/source), status-coloured tabs and buttons, and the same icon/colour treatment on profile, job detail, sources, login, and register pages.
+
+### AI provider hierarchy & free-tier limits
+
+Provider order: **Gemini (primary) → Groq (fallback 1) → OpenRouter (fallback 2)**, with model fallbacks inside Gemini and OpenRouter. Only free-tier, no-credit-card keys/accounts were used. Paid models such as `gemini-4-carbon` and `gemini-4-neon` are deliberately never used.
+
+| Priority | Provider | Default models (in order) | Free-tier limits enforced |
+|---|---|---|---|
+| 1 | Gemini | `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` → `gemini-4-hydrogen` (`thinkingLevel=low`) | Flash-Lite models: **15 RPM, 250K TPM, 500 RPD each**; Hydrogen: **5 RPM, 250K TPM, 20 RPD**; RPD resets midnight America/Los_Angeles |
+| 2 | Groq | `openai/gpt-oss-120b` | **10 RPM, 8K TPM, 100 RPD, 200K TPD**; UTC day |
+| 3 | OpenRouter | `nvidia/nemotron-3.5-super-vl:free` → `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` → `recursive/flint-v1.1:free` | **20 RPM, 50 RPD** (free models, key cap $1); UTC day |
+
+Gemma 4 (`gemma-4-31b-it`, 30 RPM / 16K TPM / 14,400 RPD free) is still supported via `GEMINI_MODEL=gemma-4-31b-it`, but was not reliable (503 high-demand / upstream 429) so it is opt-in rather than default. Default usable capacity is ~**1,170 RPD** (Gemini 1,020 + Groq 100 + OpenRouter 50); with 2 users and a 10/day per-user cap, actual maximum usage is 20 generations/day. Request timeout is 60s.
+
+The limiter in `app/db.py` / `app/ai.py` reserves every attempt in `ai_usage` before calling a provider and enforces **rolling 60-second RPM and TPM** plus **daily RPD/TPD windows** (using provider-specific day boundaries and actual/estimated token counts), not just daily requests. Exhausted/429 models are skipped and the next fallback is tried; if all are exhausted the API returns `429` JSON. Per-user cap defaults to **10 generations per UTC day** (`AI_DAILY_LIMIT_PER_USER`). Overrides: `GEMINI_MODEL`, `GEMINI_FALLBACK_MODELS`, `GEMINI_RPM/TPM/RPD/TPD`, `GROQ_MODEL`, `GROQ_RPM/TPM/RPD/TPD`, `OPENROUTER_MODEL`, `OPENROUTER_FALLBACK_MODELS`, `OPENROUTER_RPM/TPM/RPD/TPD` (see `.env.example`).
 
 ## Scrapers
 
-| Source | Method | URL Filter |
-|--------|--------|------------|
-| GoogleJobs | CDP (existing Chrome) | `+in+the+last+week` + post-filter |
-| Fuzu | CDP (Playwright) | `filters[published]=week` |
-| MyJobMag | requests | keyword search |
-| CorporateStaffing | requests | category URL, binary search |
-| JobWebKenya | requests | keyword search |
-| CodingKenya | CDP (Playwright) | `posted_before=7-days` |
-| PigiaMe | CDP/requests | keyword search + title filter |
-| Jobiglo | requests | keyword slug + city filter |
-| BrighterMonday | requests | keyword search + title filter |
+All scrapers run headless on a server with **no persistent CDP Chrome and no desktop display required**. Most use plain HTTP (requests + BeautifulSoup) or public RSS/JSON APIs; Google Jobs launches a short-lived headless Playwright browser per run, LinkedIn uses JobSpy + guest endpoints, and UNICEF/WhatJobs/ReliefWeb use headless `nodriver` (private Xvfb optional via `stealth_headless=False`, never the user's real display). No login/paywall/CAPTCHA bypass is attempted.
 
----
+| Source | Method | Notes |
+|---|---|---|
+| GoogleJobs | Playwright headless | Short-lived local headless browser per run, no CDP/debug port required; consent/date/scroll/pagination/fallback selectors. Host IP may get Google `/sorry` block (0 jobs gracefully); works when IP is not flagged |
+| Fuzu | requests/BS4 | Server-rendered search; date/keyword filters |
+| MyJobMag | requests/BS4 | Keyword search + pagination |
+| CorporateStaffing | requests/BS4 | Category crawl, job-post filtering |
+| JobWebKenya | requests/BS4 | Keyword search, date-stop pagination |
+| CodingKenya | requests/BS4 | Plain listings + local filtering, skip expired |
+| PigiaMe | requests/BS4 | New `tw-sr-card` layout |
+| Jobiglo | requests/BS4 | Capped 5 pages/keyword + stop after 2 zero-new pages; fetches detail pages for full descriptions, location, company from JSON-LD/prose |
+| GreatKenyanJobs | requests/BS4 | `/jobs/newest-jobs` + `itemprop` detail parsing |
+| BrighterMonday | requests/BS4 | New `article[data-cy="listing-cards-components"]` markup |
+| Work.ke | requests/BS4 | `/jobs/tech` pages + JSON-LD detail |
+| KenyaMoja | requests/BS4 | `li.JRTGda_row`, JSON-LD detail |
+| ngos.ke | RSS/BS4 | Kenya feed + HTML cards |
+| CareerPoint Kenya | WP REST API | Recent posts + keyword/date filter |
+| HumanitaireJobs | requests/BS4 | Single Kenya page, 210 roles cached per run |
+| OracleJobs | JSON API | Safaricom, UNDP, Save the Children, CRS Oracle Recruiting Cloud (keyless) |
+| AshbyJobs | JSON API | M-KOPA public job board (keyless) |
+| IngoJobs | RSS/BS4 | Kenya RSS/paginated cards |
+| SmartRecruiters | JSON API | Amref Health Africa, PSI/HealthXPartners (keyless) |
+| OneAcreFund | requests/BS4 | Kenya-tagged vacancies |
+| UNICEF | nodriver headless | `country_codes[]=KE`, WAF cleared by real browser, ~14s, 6 Kenya jobs live (private Xvfb optional) |
+| WorkdayJobs | JSON API | WFP, World Vision, FHI 360 CXS POST; throttled 3.5s/tenant, retries 429, partial results allowed; 4 broad live |
+| UNAtlas | requests/BS4 | `.compactJobRow` + JSON-LD details; 27 keyword / 44 broad live |
+| Joballer | requests/BS4 | sitemap enumeration (191 jobs, no `/api` per robots); 14 keyword / 26 broad live |
+| PSC Kenya | requests/BS4 | `ActiveJobsAdverts.aspx` table + detail GET URL; 4 keyword / 59 broad live |
+| Jiji Kenya | requests/BS4 | `/jobs?page=N` cards + detail dates; 2 keyword / 36 broad live, filters stale at detail |
+| WhatJobs | nodriver + Xvfb | Listing cards only (detail paths robots-disallowed); 3 keyword / 12 broad live |
+| The Tech Hut | requests/BS4 + JSON | Kenya filter on `jobs-board.json` + curated opportunities; 19 keyword / 56 broad live |
+| WorkAfro | requests/BS4 | work.ke-style tiles + JSON-LD; 12 keyword / 67 broad live (deduped against work.ke) |
+| CampusBiz | requests/BS4 | `/careers/` `li.job_listing` + detail JSON-LD, filters non-vacancies; 10 broad / 1 `technician` live |
+| ReliefWeb | API/RSS + nodriver | API v2 requires approved appname (403); stealth RSS works, Kenya filter; 3 Kenya live, 16.6s |
+| JobSpy LinkedIn | python-jobspy + guest API | 51 unique live jobs with descriptions, 429 backoff, guest detail enrichment |
+
+Blocked/spam sources (`bebee`, `cosmoquick`) are filtered in `normalize.py`; `run.py` upserts into SQLite with WAL + busy timeout and source-scoped `job_id` dedup. Results dedupe by title/company/location in memory and by job_id/url in the DB. All vetted source candidates from `context/source_candidates.md` are now wired (31 Kenyan/ATS scrapers + LinkedIn).
+
+**Pipeline runtime:** the default 22 keywords over 31 Kenyan/ATS sources + LinkedIn takes several minutes (longer with `--days 30`; sources with detail fetches/caps like UNAtlas, Jiji, Workday, ReliefWeb, UNICEF are the slowest). Google Jobs may legitimately return 0 when the host IP is CAPTCHA-blocked; see `context/google_linkedin_audit.md`, `context/scraper_audit_existing_boards.md`, `context/new_sources_audit.md`, `context/stealth_browser_lab.md`, `context/source_candidates.md` for live-test evidence and blockers. Default stale cutoff is **30 days** (`--days 30`).
+
+**Query relevance gate:** boards' own searches are loose (BrighterMonday returned Boat Engineer, Video Editor, Nurses, Teachers for tech queries), so every job must pass a shared title-based query matcher (`relevance.py`) with safe role synonyms (e.g. "Software Engineer" matches `software developer`; `DevOps`, `SRE`, `Technical Support` match their roles; bare "Engineer" never matches). BrighterMonday and Jobiglo filter per source during scraping (capped at 5 pages/keyword for both), and `run.py` applies the gate per source to the merged result before date verification/storage. Existing pool cleanup: `python maintenance.py --prune-irrelevant` (keeps jobs referenced by user status/generated documents). Current pool: ~304 relevant jobs.
+
+## Date verification & pool maintenance (non-LLM)
+
+**Detail-page follow-through on every scrape** (`run.py` → `maintenance.verify_jobs`):
+- Every merged job URL is fetched (concurrently, HTTP with retries; LinkedIn uses the public guest `jobPosting` endpoint) and the actual posting date is extracted from `JobPosting` JSON-LD `datePosted`, microdata `itemprop="datePosted"`, embedded JSON `datePosted`, or LinkedIn's relative posted text. Web-page `datePublished` metadata is deliberately ignored.
+- The real date overwrites the listing/summary date and sets `date_verified=1`, `date_source`, and `verified_at`. Jobs whose actual date is older than `--days` are dropped before storage. Unverifiable pages keep their listing date and are flagged `date_verified=0` (e.g. Google Jobs panel URLs, some Work.ke pages, LinkedIn 429s). Use `--skip-verify` to disable for a run.
+- Live run on the current pool: 96 checked, 57 verified, 34 dates corrected, 0 stale; unverified were Google panels (26), Work.ke (5), LinkedIn (8). Default staleness cutoff is now **30 days** (`--days 30`).
+
+**Duplicate vs repost cleanup** (`python maintenance.py --dedupe`):
+- Lightweight stdlib-only similarity (normalized title/company/location + 4-gram description Jaccard/SequenceMatcher) clusters near-identical jobs.
+- Jobs posted within **21 days** of each other (`--repost-window-days`) with matching title/company/location/description are merged into the most complete/verified record; user `job_status` and `generated_documents` are migrated to the survivor so applied/ignored state and generated kits are preserved.
+- The same role reappearing **outside** the window is treated as a valid **repost** and kept as a separate listing.
+- `cron.sh` runs `--dedupe` after each scrape; manual options:
+
+```bash
+python maintenance.py --dedupe --dry-run          # preview clusters
+python maintenance.py --dedupe                    # merge duplicates, keep reposts
+python maintenance.py --prune-irrelevant          # remove non-query jobs (protects user-tracked/CV jobs)
+python maintenance.py --verify-dates --days 30      # re-check dates in existing DB
+python maintenance.py --verify-dates --days 30 --prune-stale   # also delete stale rows
+python maintenance.py --all --days 30
+```
+
+Live dry-run/apply found 8 cross-source duplicate clusters (13 rows removed, e.g. Fuzu↔BrighterMonday, Google↔LinkedIn, Ashby/M-KOPA↔LinkedIn); 0 reposts in that pool.
+
+## DB schema
+
+`data/jobs.db` (WAL): `users`; `user_profiles` / `user_experiences` / `user_skills`; `saved_searches`; `jobs(url, ..., job_id, date_verified, date_source, verified_at)`; per-user `job_status`; `generated_documents`; `ai_usage`; plus `data/scanned_pages.db`. Details in `app/db.py` / README sections above.
 
 ## Project structure
 
 ```
-jobscraper/
-├── api.py               # REST API + web UI server
-├── run.py               # Scraper pipeline + DB store
-├── normalize.py         # Merge + dedup + source/URL skip filters
-├── report.py            # HTML report generator
-├── requirements.txt     # Python dependencies
-├── start_cdp.sh         # Chrome CDP launcher (Linux)
-├── scrapers/            # Individual scraper modules
-│   ├── base.py
-│   ├── google_jobs.py
-│   ├── fuzu.py
-│   ├── pigiame.py
-│   ├── brightermonday.py
-│   ├── codingkenya.py
-│   ├── ...
-│   ├── playwright_base.py
-│   └── scanned_pages.py
-├── data/
-│   └── jobs.db          # SQLite database (auto-created)
-└── context/             # Scraper documentation
+kenyan-job-finder/
+├── api.py                  # Flask + waitress entrypoint
+├── run.py                  # scrape → normalize → verify dates → store pipeline
+├── maintenance.py          # detail-date verification + duplicate/repost cleanup (stdlib only)
+├── normalize.py            # merge/dedupe + blocked source/URL filters
+├── app/
+│   ├── __init__.py         # app factory, LoginManager, sessions
+│   ├── auth.py             # register/login/logout/me
+│   ├── profile.py          # profile data layer/validation + /profile + /api/profile + gate
+│   ├── classification.py   # derives job_level + job_type for filters
+│   ├── direct_links.py     # public direct-posting URL resolver + SQLite cache
+│   ├── saved_searches.py   # per-user remembered filter queries
+│   ├── routes.py           # pages, sources, jobs/status, saved searches, job detail, AI generate, artifacts
+│   ├── db.py               # shared SQLite schema/migrations + AI rate limiter queries
+│   ├── ai.py               # Gemini→Groq→OpenRouter client, prompt, quotas, cache
+│   ├── cv.py               # ATS CV & cover letter text/PDF rendering (fpdf2)
+│   ├── candidate_profile.py# fictional placeholder profile
+│   └── templates/          # login.html, register.html, profile.html, job.html, sources.html (jobs home is data/index.html)
+├── scrapers/               # 21 source scrapers + base/utils/stealth_base
+├── tests/                  # auth, profile, sources/filters, AI/rate-limit, maintenance tests
+├── context/                # scraper research/audit/lab reports
+├── data/                   # jobs.db, generated PDFs, scanned_pages.db (gitignored)
+├── requirements.txt
+└── .env.example
 ```
+
+## Limitations / notes
+
+- Google Jobs is currently IP-blocked (`/sorry` CAPTCHA) on this host for headless Chrome, headed Chrome under Xvfb, camoufox and requests. The scraper handles this gracefully; use an unblocked/residential egress or `GOOGLE_JOBS_PROXY` where appropriate. No CAPTCHA bypass is implemented.
+- UNICEF requires a real browser (`nodriver`) and system Chrome/Chromium; Xvfb is started automatically when no display is available. Camoufox is optional (large browser download) and not required.
+- CV profile is deliberately fictional and easily replaceable; generated documents should be reviewed before sending. No email is sent automatically — the app returns the email subject/body for you to send with the PDFs attached.
+- Free-tier quotas can change; the defaults above were verified against live provider endpoints/docs on 2026-12-25 and are env-overridable.

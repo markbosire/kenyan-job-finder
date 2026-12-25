@@ -1,38 +1,80 @@
 #!/usr/bin/env python3
 """
-Kenyan Job Finder
+Wueh!
 Merges Kenyan job board scrapers + JobSpy into one pipeline.
 Usage:
-    python run.py --keywords devops,cloud,backend --days 7
-    python run.py --keywords "software developer,devops" --days 3
+    python run.py --keywords devops,cloud,backend --days 30
+    python run.py --keywords "software developer,devops" --days 14
+    (default --days is 30; jobs older than the window are treated as stale)
 """
 import argparse
 import importlib
 import logging
 import os
+import random
 import re
-import sqlite3
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
-try:
-    from jobspy.model import Country
-    member = object.__new__(Country)
-    member._name_ = 'KENYA'
-    member._value_ = ("kenya", "ke")
-    Country._member_map_['KENYA'] = member
-    Country._value2member_map_[("kenya", "ke")] = member
-    @classmethod
-    def _from_string_ke(cls, country_str):
-        s = country_str.strip().lower()
-        for c in cls:
-            if s in c.value[0].split(","):
-                return c
-        return member if "kenya" in s else cls.WORLDWIDE
-    Country.from_string = _from_string_ke
-except Exception:
-    pass
+from app.db import get_db, init_db_conn
+from relevance import DEFAULT_KEYWORDS, filter_relevant_jobs
+
+
+def _install_jobspy_kenya_country():
+    """Teach python-jobspy about Kenya (not in its built-in Country enum)."""
+    try:
+        from jobspy.model import Country
+    except Exception:
+        return None
+    if getattr(Country, '_kenya_patched', False):
+        return Country
+    try:
+        member = Country._member_map_.get('KENYA')
+        if member is None:
+            member = object.__new__(Country)
+            member._name_ = 'KENYA'
+            member._value_ = ("kenya", "ke")
+            Country._member_map_['KENYA'] = member
+            Country._value2member_map_[("kenya", "ke")] = member
+
+        @classmethod
+        def _from_string_ke(cls, country_str):
+            s = str(country_str).strip().lower()
+            for c in cls:
+                vals = c.value if isinstance(c.value, tuple) else (str(c.value),)
+                for v in vals:
+                    aliases = [a.strip() for a in str(v).split(',')]
+                    if s in aliases:
+                        return c
+            if 'kenya' in s or s == 'ke':
+                return cls._member_map_.get('KENYA') or member
+            return cls.WORLDWIDE
+
+        Country.from_string = _from_string_ke
+        Country._kenya_patched = True
+        return Country
+    except Exception as e:
+        logging.getLogger().warning("Could not patch JobSpy Country for Kenya: %s", e)
+        return None
+
+
+_install_jobspy_kenya_country()
+
+_LINKEDIN_GUEST_URL = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
+_LINKEDIN_GUEST_JOB_URL = "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{job_id}"
+_LINKEDIN_JOB_VIEW_URL = "https://www.linkedin.com/jobs/view/{job_id}"
+_LINKEDIN_HEADERS = {
+    "authority": "www.linkedin.com",
+    "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
+    "accept-language": "en-US,en;q=0.9",
+    "cache-control": "max-age=0",
+    "upgrade-insecure-requests": "1",
+    "user-agent": (
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    ),
+}
 
 logging.basicConfig(
     level=logging.INFO,
@@ -43,11 +85,11 @@ lgr = logging.getLogger()
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description='Kenyan Job Finder')
-    parser.add_argument('--keywords', '-kw', type=str, default='software developer,full stack developer,frontend developer,backend developer,cloud engineer,DevOps engineer,site reliability engineer,platform engineer,data engineer,data scientist,AI engineer,machine learning engineer,solutions architect,IT support,junior developer,Python developer,JavaScript developer,Go developer,API developer,ui/ux,flutter developer,mobile developer',
+    parser = argparse.ArgumentParser(description='Wueh!')
+    parser.add_argument('--keywords', '-kw', type=str, default=DEFAULT_KEYWORDS,
                         help='Comma-separated keywords to filter jobs')
-    parser.add_argument('--days', '-d', type=int, default=7,
-                        help='Only keep jobs posted within this many days (0 = no filter)')
+    parser.add_argument('--days', '-d', type=int, default=30,
+                        help='Only keep jobs posted within this many days (default 30; 0 = no filter)')
     parser.add_argument('--output', '-o', type=str, default='./data',
                         help='Output directory for results')
     parser.add_argument('--skip-jobspy', action='store_true',
@@ -56,6 +98,8 @@ def parse_args():
                         help='Skip Kenya scrapers (only JobSpy)')
     parser.add_argument('--nontech', action='store_true',
                         help='Skip keyword-less sources (CodingKenya, CorporateStaffing)')
+    parser.add_argument('--skip-verify', action='store_true',
+                        help='Skip detail-page date verification follow-through')
     return parser.parse_args()
 
 
@@ -69,7 +113,29 @@ def run_kenya_scrapers(config, nontech=False):
         'scrapers.codingkenya.CodingKenya',
         'scrapers.pigiame.PigiaMe',
         'scrapers.jobiglo.Jobiglo',
+        'scrapers.greatkenyanjobs.GreatKenyanJobs',
         'scrapers.brightermonday.BrighterMonday',
+        'scrapers.workke.WorkKe',
+        'scrapers.kenyamoja.KenyaMoja',
+        'scrapers.ngoske.NgosKe',
+        'scrapers.careerpointkenya.CareerPointKenya',
+        'scrapers.humanitairejobs.HumanitaireJobs',
+        'scrapers.oracle_jobs.OracleJobs',
+        'scrapers.ashby_jobs.AshbyJobs',
+        'scrapers.ingojobs.IngoJobs',
+        'scrapers.smartrecruiters.SmartRecruiters',
+        'scrapers.oneacrefund.OneAcreFund',
+        'scrapers.unicef.UNICEF',
+        'scrapers.workday_jobs.WorkdayJobs',
+        'scrapers.unatlas.UnAtlas',
+        'scrapers.joballer.Joballer',
+        'scrapers.psc_kenya.PSCKenya',
+        'scrapers.jiji.JijiKenya',
+        'scrapers.whatjobs.WhatJobs',
+        'scrapers.thetechhut.TheTechHut',
+        'scrapers.workafro.WorkAfro',
+        'scrapers.campusbiz.CampusBiz',
+        'scrapers.reliefweb.ReliefWeb',
     ]
     if nontech:
         skip = {'CorporateStaffing', 'CodingKenya'}
@@ -94,77 +160,395 @@ def run_kenya_scrapers(config, nontech=False):
     return all_jobs
 
 
-def run_jobspy_scrapers(keywords, days):
+def _linkedin_get_with_retries(session, url, params=None, timeout=15,
+                               max_retries=4, label="LinkedIn"):
+    """GET with exponential backoff on 429/5xx/999/network errors."""
+    last_err = None
+    for attempt in range(max_retries):
+        try:
+            resp = session.get(url, params=params, timeout=timeout)
+        except Exception as e:
+            last_err = e
+            wait = min(30, 2 ** attempt) + random.uniform(0, 1.0)
+            lgr.warning("%s request error (%s); retry %d/%d in %.1fs",
+                        label, e, attempt + 1, max_retries, wait)
+            if attempt < max_retries - 1:
+                time.sleep(wait)
+            continue
+        status = resp.status_code
+        if status == 200:
+            return resp
+        if status in (429, 403, 500, 502, 503, 504, 999):
+            last_err = f"HTTP {status}"
+            wait = min(30, 2 ** attempt) + random.uniform(0, 1.5)
+            lgr.warning("%s HTTP %s; retry %d/%d in %.1fs",
+                        label, status, attempt + 1, max_retries, wait)
+            if attempt < max_retries - 1:
+                time.sleep(wait)
+            continue
+        # Non-retryable (400/404 etc.)
+        return resp
+    lgr.warning("%s gave up after %d attempts (last error: %s)",
+                label, max_retries, last_err)
+    return None
+
+
+def _linkedin_clean_description(html):
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(html, "html.parser")
+    selectors = (
+        'div.show-more-less-html__markup',
+        'div[class*="show-more-less-html__markup"]',
+        'div.description__text',
+        'section.description .description__text',
+        'div.jobs-description-content__text',
+    )
+    node = None
+    for sel in selectors:
+        node = soup.select_one(sel)
+        if node:
+            break
+    if not node:
+        return ''
+    for br in node.find_all('br'):
+        br.replace_with('\n')
+    text = node.get_text('\n', strip=True)
+    lines = [ln.strip() for ln in text.splitlines()]
+    cleaned = []
+    for ln in lines:
+        if not ln:
+            if cleaned and cleaned[-1] != '':
+                cleaned.append('')
+            continue
+        cleaned.append(ln)
+    return re.sub(r'\n{3,}', '\n\n', '\n'.join(cleaned)).strip()
+
+
+def _linkedin_direct_url(html):
+    from urllib.parse import unquote
+    m = re.search(r'<code[^>]*id="applyUrl"[^>]*>(.*?)</code>', html, re.S | re.I)
+    if not m:
+        return None
+    m2 = re.search(r'(?<=\?url=)[^"<\s]+', m.group(1))
+    if m2:
+        return unquote(m2.group(0))
+    m3 = re.search(r'https?://[^"<\s]+', m.group(1))
+    return unquote(m3.group(0)) if m3 else None
+
+
+def _fetch_linkedin_details(session, job_id, max_retries=4):
+    """Fetch job detail HTML, preferring the lighter guest fragment endpoint."""
+    urls = (
+        _LINKEDIN_GUEST_JOB_URL.format(job_id=job_id),
+        _LINKEDIN_JOB_VIEW_URL.format(job_id=job_id),
+    )
+    for url in urls:
+        resp = _linkedin_get_with_retries(
+            session, url, timeout=15, max_retries=max_retries,
+            label=f"LinkedIn job {job_id}",
+        )
+        if resp is None or resp.status_code != 200:
+            continue
+        final_url = getattr(resp, 'url', '') or ''
+        if 'linkedin.com/signup' in final_url or 'authwall' in final_url:
+            continue
+        html = resp.text or ''
+        desc = _linkedin_clean_description(html)
+        if desc:
+            return {
+                'description': desc,
+                'job_url_direct': _linkedin_direct_url(html),
+            }
+    return {}
+
+
+def _enrich_linkedin_descriptions(df, session=None, fetch_descriptions=True):
+    """Fill missing LinkedIn descriptions/direct URLs with retries and pacing."""
+    if df is None or df.empty or not fetch_descriptions:
+        return df
+    import requests
+    if session is None:
+        session = requests.Session()
+        session.headers.update(_LINKEDIN_HEADERS)
+    if 'description' not in df.columns:
+        df['description'] = None
+    if 'job_url_direct' not in df.columns:
+        df['job_url_direct'] = None
+
+    total = len(df)
+    filled = 0
+    attempted = 0
+    for idx, row in df.iterrows():
+        existing = row.get('description')
+        if existing is not None and str(existing).strip() not in ('', 'None', 'nan'):
+            filled += 1
+            continue
+        job_url = str(row.get('job_url') or row.get('url') or '')
+        m = re.search(r'/jobs/view/(?:[^/]*-)?(\d+)', job_url)
+        if m:
+            job_id = m.group(1)
+        else:
+            m2 = re.search(r'(\d+)$', str(row.get('id') or ''))
+            if not m2:
+                continue
+            job_id = m2.group(1)
+        attempted += 1
+        details = _fetch_linkedin_details(session, job_id)
+        if details.get('description'):
+            df.at[idx, 'description'] = details['description']
+            filled += 1
+        if details.get('job_url_direct') and not row.get('job_url_direct'):
+            df.at[idx, 'job_url_direct'] = details['job_url_direct']
+        if attempted < total:
+            time.sleep(random.uniform(0.5, 1.0))
+    lgr.info("LinkedIn descriptions: %d/%d available (%d attempted)", filled, total, attempted)
+    return df
+
+
+def _parse_linkedin_cards(html):
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(html, 'html.parser')
+    cards = soup.find_all('div', class_='base-search-card')
+    rows = []
+    for card in cards:
+        a = card.find('a', class_='base-card__full-link')
+        href = (a.get('href') if a else '') or ''
+        if not href:
+            continue
+        href = href.split('?')[0].rstrip('/')
+        m = re.search(r'(\d+)$', href)
+        if not m:
+            continue
+        job_id = m.group(1)
+        title_tag = (card.find('span', class_='sr-only')
+                     or card.find(class_='base-search-card__title'))
+        title = title_tag.get_text(' ', strip=True) if title_tag else ''
+        company_tag = card.find('h4', class_='base-search-card__subtitle')
+        company = company_tag.get_text(' ', strip=True) if company_tag else ''
+        loc_tag = card.find('span', class_='job-search-card__location')
+        location = loc_tag.get_text(' ', strip=True) if loc_tag else ''
+        time_tag = card.find('time')
+        date_posted = ''
+        if time_tag:
+            date_posted = (time_tag.get('datetime')
+                           or time_tag.get_text(' ', strip=True))
+        is_remote = bool(re.search(r'\bremote\b|\bwfh\b|\bwork from home\b',
+                                   f"{title} {location}", re.I))
+        rows.append({
+            'id': f'li-{job_id}',
+            'site': 'linkedin',
+            'job_url': _LINKEDIN_JOB_VIEW_URL.format(job_id=job_id),
+            'job_url_direct': None,
+            'title': title,
+            'company': company,
+            'location': location,
+            'date_posted': date_posted,
+            'description': None,
+            'is_remote': is_remote,
+        })
+    return rows
+
+
+def _scrape_linkedin_guest_direct(search_term, hours_old=None, location='Kenya',
+                                  max_results=300, fetch_descriptions=True):
+    """Fallback LinkedIn scraper using the public guest search endpoint directly."""
+    import requests
+    import pandas as pd
+
+    session = requests.Session()
+    session.headers.update(_LINKEDIN_HEADERS)
+    rows = []
+    seen = set()
+    start = 0
+    page_size = 10  # guest endpoint returns 10 cards per page
+    max_start = 1000
+
+    while len(rows) < max_results and start < max_start:
+        params = {
+            'keywords': search_term,
+            'location': location,
+            'distance': 50,
+            'start': start,
+        }
+        if hours_old:
+            params['f_TPR'] = f'r{int(hours_old) * 3600}'
+        resp = _linkedin_get_with_retries(
+            session, _LINKEDIN_GUEST_URL, params=params, timeout=15,
+            max_retries=4, label=f"LinkedIn guest search start={start}",
+        )
+        if resp is None:
+            lgr.warning("LinkedIn direct search failed at start=%s; stopping", start)
+            break
+        if resp.status_code != 200:
+            lgr.warning("LinkedIn direct search start=%s HTTP %s; stopping",
+                        start, resp.status_code)
+            break
+        cards = _parse_linkedin_cards(resp.text)
+        if not cards:
+            break
+        new_rows = 0
+        for row in cards:
+            if row['id'] in seen:
+                continue
+            seen.add(row['id'])
+            rows.append(row)
+            new_rows += 1
+            if len(rows) >= max_results:
+                break
+        lgr.info("  LinkedIn guest start=%s -> %d cards (%d new, %d total)",
+                 start, len(cards), new_rows, len(rows))
+        if new_rows == 0:
+            break
+        start += page_size
+        if len(rows) < max_results:
+            time.sleep(random.uniform(1.0, 1.8))
+
+    df = pd.DataFrame(rows)
+    if df.empty:
+        return df
+    if fetch_descriptions:
+        df = _enrich_linkedin_descriptions(df, session=session,
+                                           fetch_descriptions=True)
+    return df
+
+
+def run_jobspy_scrapers(keywords, days, location='Kenya', max_results=300,
+                        fetch_descriptions=True):
+    """Scrape LinkedIn via JobSpy with pagination/retry/dedupe + descriptions.
+
+    Falls back to the direct LinkedIn guest endpoint if JobSpy fails or yields
+    nothing. Kenya is patched into JobSpy's Country enum at import time.
+    """
     try:
-        from jobspy import scrape_jobs
         import pandas as pd
     except ImportError:
-        lgr.error("JobSpy not installed. Run: pip install python-jobspy")
-        return pd.DataFrame()
+        lgr.error("pandas not installed")
+        return None
 
-    search_term = ' OR '.join(k.strip() for k in keywords.split(',') if k.strip())
+    _install_jobspy_kenya_country()
+    kw_list = [k.strip() for k in str(keywords).split(',') if k.strip()]
+    search_term = ' OR '.join(kw_list) if kw_list else 'software developer'
     hours_old = days * 24 if days > 0 else None
+    try:
+        max_results = max(10, int(max_results))
+    except (TypeError, ValueError):
+        max_results = 300
+    page_size = 10  # JobSpy LinkedIn guest pages are 10 cards; offset steps by 10
 
-    all_dfs = []
+    rows = []
+    seen = set()
+    try:
+        from jobspy import scrape_jobs
+        jobspy_available = True
+    except Exception as e:
+        lgr.warning("JobSpy unavailable (%s); using direct LinkedIn guest scraper", e)
+        jobspy_available = False
 
-    for remote in [True, False]:
-        try:
-            for offset in range(0, 300, 30):
-                lgr.info(f"JobSpy: linkedin remote={remote} offset={offset}")
-                df = scrape_jobs(
-                    site_name=["linkedin"],
-                    search_term=search_term,
-                    location="Kenya",
-                    is_remote=remote,
-                    results_wanted=30,
-                    hours_old=hours_old,
-                    offset=offset,
-                    verbose=0,
-                )
-                if df is not None and not df.empty:
-                    n = len(df)
-                    lgr.info(f"  -> {n} jobs")
-                    all_dfs.append(df)
-                    if n < 30:
-                        break
-                else:
+    # Single unscoped pass: LinkedIn's guest API ignores is_remote for Kenya
+    # searches (remote=True returned the identical result set and only doubled
+    # requests/duplicates). Remote jobs are still returned and flagged from
+    # content.
+    if jobspy_available:
+        offset = 0
+        failures = 0
+        while len(rows) < max_results and offset < 1000:
+            lgr.info(f"JobSpy: linkedin offset={offset}")
+            df = None
+            err = None
+            for attempt in range(3):
+                try:
+                    df = scrape_jobs(
+                        site_name=["linkedin"],
+                        search_term=search_term,
+                        location=location,
+                        is_remote=False,
+                        results_wanted=page_size,
+                        hours_old=hours_old,
+                        offset=offset,
+                        linkedin_fetch_description=False,
+                        verbose=0,
+                    )
+                    err = None
                     break
-        except Exception as e:
-            lgr.info(f"  -> skipped (linkedin): {e}")
+                except Exception as e:
+                    err = e
+                    wait = min(20, 2 * (attempt + 1)) + random.uniform(0, 1.0)
+                    lgr.info(f"  -> attempt {attempt+1} failed ({e}); retrying in {wait:.1f}s")
+                    time.sleep(wait)
+            if err is not None:
+                failures += 1
+                if failures >= 2:
+                    lgr.warning("JobSpy LinkedIn failed repeatedly; stopping JobSpy pass")
+                    break
+                offset += page_size
+                continue
+            if df is None or df.empty:
+                # JobSpy swallows 429s into an empty/partial DataFrame. Retry
+                # once after a short backoff before concluding results ended.
+                time.sleep(random.uniform(1.5, 2.5))
+                try:
+                    df = scrape_jobs(
+                        site_name=["linkedin"],
+                        search_term=search_term,
+                        location=location,
+                        is_remote=False,
+                        results_wanted=page_size,
+                        hours_old=hours_old,
+                        offset=offset,
+                        linkedin_fetch_description=False,
+                        verbose=0,
+                    )
+                except Exception:
+                    df = None
+                if df is None or df.empty:
+                    break
+            new = 0
+            for _, row in df.iterrows():
+                row_dict = row.to_dict()
+                key = str(row_dict.get('job_url') or row_dict.get('id') or '')
+                if not key or key in seen:
+                    continue
+                seen.add(key)
+                rows.append(row_dict)
+                new += 1
+                if len(rows) >= max_results:
+                    break
+            lgr.info(f"  -> {len(df)} jobs ({new} new, {len(rows)} unique total)")
+            failures = 0
+            if new == 0:
+                break
+            offset += page_size
+            if len(rows) < max_results:
+                time.sleep(random.uniform(1.0, 1.8))
 
-    if all_dfs:
-        return pd.concat(all_dfs, ignore_index=True)
-    return pd.DataFrame()
+    if rows:
+        df = pd.DataFrame(rows)
+        if 'job_url' in df.columns:
+            df = df.drop_duplicates(subset=['job_url']).reset_index(drop=True)
+        else:
+            df = df.reset_index(drop=True)
+        if fetch_descriptions:
+            df = _enrich_linkedin_descriptions(df, fetch_descriptions=True)
+        lgr.info(f"LinkedIn total: {len(df)} unique jobs")
+        return df
+
+    lgr.info("JobSpy LinkedIn returned no rows; using direct LinkedIn guest endpoint")
+    df = _scrape_linkedin_guest_direct(
+        search_term=search_term,
+        hours_old=hours_old,
+        location=location,
+        max_results=max_results,
+        fetch_descriptions=fetch_descriptions,
+    )
+    if df is None:
+        return pd.DataFrame()
+    lgr.info(f"LinkedIn direct total: {len(df)} unique jobs")
+    return df
 
 
 def init_db(conn):
-    c = conn.cursor()
-    c.execute('''
-        CREATE TABLE IF NOT EXISTS jobs (
-            url TEXT PRIMARY KEY,
-            title TEXT,
-            company TEXT,
-            location TEXT,
-            date_posted TEXT,
-            source TEXT,
-            description TEXT,
-            first_seen TEXT,
-            last_seen TEXT
-        )
-    ''')
-    try:
-        c.execute('ALTER TABLE jobs ADD COLUMN job_id TEXT')
-    except sqlite3.OperationalError:
-        pass
-    c.execute('CREATE INDEX IF NOT EXISTS idx_job_id ON jobs(job_id)')
-    c.execute('''
-        CREATE TABLE IF NOT EXISTS job_status (
-            url TEXT PRIMARY KEY,
-            status TEXT NOT NULL CHECK(status IN ('applied', 'ignored')),
-            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-        )
-    ''')
-    conn.commit()
+    """Initialize the shared schema (users, jobs, per-user job_status)."""
+    init_db_conn(conn)
 
 
 def upsert_job(conn, job, now):
@@ -184,9 +568,14 @@ def upsert_job(conn, job, now):
         lgr.debug("  Skipping job with no url and no job_id")
         return 'skipped'
 
+    job_source = job.get('source', '') or ''
     existing_url = None
     if job_id:
-        c.execute('SELECT url FROM jobs WHERE job_id = ?', (job_id,))
+        # Scope by source so numeric/slug IDs from different boards cannot collide.
+        c.execute(
+            "SELECT url FROM jobs WHERE job_id = ? AND LOWER(COALESCE(source, '')) = LOWER(?)",
+            (job_id, job_source),
+        )
         row = c.fetchone()
         if row:
             existing_url = row[0]
@@ -196,6 +585,12 @@ def upsert_job(conn, job, now):
         if row:
             existing_url = row[0]
 
+    raw_direct = str(job.get('direct_url') or '').strip()
+    direct_url = ''
+    if raw_direct.startswith(('http://', 'https://')) and raw_direct != url:
+        direct_url = raw_direct
+    direct_now = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
     fields = {
         'title': job.get('title', '') or '',
         'company': job.get('company', '') or '',
@@ -203,41 +598,59 @@ def upsert_job(conn, job, now):
         'date_posted': str(job.get('date_posted', '') or ''),
         'source': job.get('source', '') or '',
         'description': job.get('description', '') or '',
+        'date_verified': int(job.get('date_verified') or 0),
+        'date_source': str(job.get('date_source') or ''),
+        'verified_at': str(job.get('verified_at') or ''),
+        'direct_url': direct_url,
     }
 
     if existing_url:
         c.execute('''UPDATE jobs SET
             url=?, job_id=?, title=?, company=?, location=?, date_posted=?,
-            source=?, description=?, last_seen=?
+            source=?, description=?, date_verified=?, date_source=?, verified_at=?,
+            direct_url=CASE WHEN ?!='' THEN ? ELSE direct_url END,
+            direct_url_status=CASE WHEN ?!='' THEN 'resolved' ELSE direct_url_status END,
+            direct_url_resolved_at=CASE WHEN ?!='' THEN ? ELSE direct_url_resolved_at END,
+            last_seen=?
             WHERE url=?''', (
             url, job_id,
             fields['title'], fields['company'], fields['location'],
             fields['date_posted'], fields['source'], fields['description'],
+            fields['date_verified'], fields['date_source'], fields['verified_at'],
+            fields['direct_url'], fields['direct_url'],
+            fields['direct_url'], fields['direct_url'], direct_now,
             now, existing_url,
         ))
         lgr.debug("  Updated existing job %s (%s)", job_id or url, fields['source'])
         return 'updated'
     else:
         c.execute('''INSERT INTO jobs
-            (url, job_id, title, company, location, date_posted, source, description, first_seen, last_seen)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', (
+            (url, job_id, title, company, location, date_posted, source, description,
+             date_verified, date_source, verified_at, first_seen, last_seen,
+             direct_url, direct_url_status, direct_url_resolved_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', (
             url, job_id,
             fields['title'], fields['company'], fields['location'],
             fields['date_posted'], fields['source'], fields['description'],
+            fields['date_verified'], fields['date_source'], fields['verified_at'],
             now, now,
+            fields['direct_url'],
+            'resolved' if fields['direct_url'] else None,
+            direct_now if fields['direct_url'] else None,
         ))
         lgr.debug("  Inserted new job %s (%s)", job_id or url, fields['source'])
         return 'inserted'
 
 
 def store_in_sqlite(jobs, db_path):
-    conn = sqlite3.connect(db_path)
+    # Shared connection helper enables WAL, busy_timeout, and foreign keys.
+    conn = get_db(db_path)
+    conn.execute('PRAGMA journal_mode = WAL')
+    conn.execute('PRAGMA busy_timeout = 5000')
     init_db(conn)
 
     conn.execute("DELETE FROM jobs WHERE LOWER(source) LIKE '%bebee%'")
-    conn.execute("DELETE FROM jobs WHERE LOWER(source) LIKE '%whatjobs%'")
     conn.execute("DELETE FROM jobs WHERE LOWER(source) LIKE '%cosmoquick%'")
-    conn.execute("DELETE FROM jobs WHERE url LIKE '%greatkenyanjobs.com%'")
 
     now = datetime.now().isoformat(timespec='seconds')
     counts = {'inserted': 0, 'updated': 0, 'skipped': 0}
@@ -306,7 +719,7 @@ def main():
 
     t_start = time.perf_counter()
     lgr.info("=" * 50)
-    lgr.info("Kenyan Job Finder")
+    lgr.info("Wueh!")
     lgr.info(f"Keywords: {args.keywords}")
     lgr.info(f"Days filter: {args.days}")
     lgr.info(f"Output: {args.output}")
@@ -322,11 +735,7 @@ def main():
         'max_pages': 10,
     }
 
-    lgr.info("Ensuring CDP Chrome is running...")
-    from scrapers._playwright_common import ensure_cdp
-    ensure_cdp()
-
-    lgr.info("Running Kenya scrapers sequentially...")
+    lgr.info("Running Kenya scrapers sequentially (headless, no CDP Chrome required)...")
     kenya_jobs = []
     if not args.skip_kenya:
         kenya_jobs = run_kenya_scrapers(config, nontech=args.nontech)
@@ -344,9 +753,29 @@ def main():
     from normalize import merge_and_dedupe
     merged = merge_and_dedupe(kenya_jobs, jobspy_df)
 
+    # Central per-source relevance gate: boards' own searches are loose, so
+    # only jobs whose title matches the query (with safe role synonyms) pass.
+    merged, relevance_stats = filter_relevant_jobs(merged, args.keywords, log=lgr)
+    lgr.info(f"Relevance stats: {relevance_stats}")
+
+    if not args.skip_verify and merged:
+        from maintenance import verify_jobs
+        lgr.info(f"Following detail links to verify actual dates for {len(merged)} jobs...")
+        merged, verify_stats = verify_jobs(
+            merged, days_limit=args.days, max_workers=6, log=lgr
+        )
+        lgr.info(f"Verified dates: {verify_stats}")
+
     merged = filter_by_days(merged, args.days)
 
     store_in_sqlite(merged, './data/jobs.db')
+
+    # Cache public direct posting links for jobs missing them (no logins used).
+    try:
+        from app.direct_links import resolve_database_links
+        resolve_database_links('./data/jobs.db', log=lgr)
+    except Exception as e:
+        lgr.warning("Direct-link resolution skipped: %s", e)
 
     t_elapsed = time.perf_counter() - t_start
     source_counts = {}

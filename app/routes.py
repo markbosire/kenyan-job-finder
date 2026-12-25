@@ -1,0 +1,514 @@
+"""Page routes and per-user jobs/status JSON API."""
+
+import base64
+import json
+import os
+
+from flask import (
+    Blueprint,
+    abort,
+    current_app,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    send_file,
+    url_for,
+)
+from flask_login import current_user, login_required
+
+from . import ai, cv
+from .candidate_profile import CANDIDATE_PROFILE
+from .classification import JOB_TYPE_OPTIONS, classify_job
+from .db import get_db, get_generated_document
+from .profile import profile_complete_required, profile_is_complete
+from .saved_searches import (
+    SavedSearchValidationError,
+    delete_saved_search,
+    list_saved_searches,
+    remember_search,
+)
+
+bp = Blueprint("main", __name__)
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_GENERATED_DIR = os.path.join(REPO_ROOT, "data", "generated")
+
+
+def _generated_dir():
+    return current_app.config.get("GENERATED_DIR") or DEFAULT_GENERATED_DIR
+
+
+def _existing_payload(doc):
+    if doc is None:
+        return None
+    return {
+        "cv_text": doc["cv_text"],
+        "cover_letter_text": doc["cover_letter_text"],
+        "email_subject": doc["email_subject"],
+        "email_body": doc["email_body"],
+        "cv_pdf_url": f"/api/jobs/artifacts/{doc['id']}/cv.pdf",
+        "cover_pdf_url": f"/api/jobs/artifacts/{doc['id']}/cover_letter.pdf",
+        "provider": doc["provider"],
+        "model": doc["model"],
+        "created_at": doc["created_at"],
+    }
+
+
+def _json_body():
+    """Parse a JSON object body; None means missing/malformed body."""
+    data = request.get_json(silent=True)
+    if data is None:
+        raw = request.get_data(as_text=True)
+        if not raw:
+            return None
+        try:
+            data = json.loads(raw)
+        except (ValueError, TypeError):
+            return None
+    return data if isinstance(data, dict) else None
+
+
+def _current_user_payload():
+    return {
+        "id": current_user.id,
+        "email": getattr(current_user, "email", "") or "",
+        "name": getattr(current_user, "name", "") or "",
+    }
+
+
+def _sources_payload(db_path, user_id):
+    """Summarise the job sources present in the current (latest) job pool."""
+    conn = get_db(db_path)
+    try:
+        totals = conn.execute(
+            """
+            SELECT COUNT(*) AS total_jobs,
+                   COUNT(DISTINCT COALESCE(NULLIF(source, ''), 'Unknown')) AS source_count,
+                   MIN(NULLIF(date_posted, '')) AS earliest,
+                   MAX(NULLIF(date_posted, '')) AS latest,
+                   MAX(last_seen) AS run_at
+            FROM jobs
+            """
+        ).fetchone()
+        rows = conn.execute(
+            """
+            SELECT COALESCE(NULLIF(j.source, ''), 'Unknown') AS source,
+                   COUNT(*) AS jobs,
+                   SUM(CASE WHEN s.status = 'applied' THEN 1 ELSE 0 END) AS applied,
+                   SUM(CASE WHEN s.status = 'ignored' THEN 1 ELSE 0 END) AS ignored,
+                   MIN(NULLIF(j.date_posted, '')) AS earliest,
+                   MAX(NULLIF(j.date_posted, '')) AS latest,
+                   MAX(j.last_seen) AS last_seen
+            FROM jobs j
+            LEFT JOIN job_status s
+                   ON s.url = j.url AND s.user_id = ?
+            GROUP BY COALESCE(NULLIF(j.source, ''), 'Unknown')
+            ORDER BY jobs DESC, source COLLATE NOCASE ASC
+            """,
+            (user_id,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    total = int(totals["total_jobs"] or 0)
+    sources = []
+    for row in rows:
+        count = int(row["jobs"] or 0)
+        sources.append({
+            "name": row["source"],
+            "count": count,
+            "applied": int(row["applied"] or 0),
+            "ignored": int(row["ignored"] or 0),
+            "share": round((count / total * 100), 1) if total else 0.0,
+            "earliest": row["earliest"] or "",
+            "latest": row["latest"] or "",
+            "last_seen": row["last_seen"] or "",
+        })
+    return {
+        "summary": {
+            "total_jobs": total,
+            "source_count": int(totals["source_count"] or 0),
+            "earliest": totals["earliest"] or "",
+            "latest": totals["latest"] or "",
+            "run_at": totals["run_at"] or "",
+        },
+        "sources": sources,
+    }
+
+
+@bp.route("/")
+def index():
+    if not current_user.is_authenticated:
+        return redirect(url_for("main.login"))
+    if not profile_is_complete(current_app.config["DATABASE"], current_user.id):
+        return redirect(url_for("profile.profile_page"))
+    index_path = current_app.config["INDEX_HTML"]
+    if not os.path.isfile(index_path):
+        return jsonify({"error": "Dashboard not found"}), 404
+    return send_file(index_path)
+
+
+@bp.route("/sources")
+@login_required
+@profile_complete_required
+def sources_page():
+    payload = _sources_payload(current_app.config["DATABASE"], current_user.id)
+    return render_template(
+        "sources.html",
+        summary=payload["summary"],
+        sources=payload["sources"],
+        user=_current_user_payload(),
+    )
+
+
+@bp.route("/api/sources")
+@login_required
+@profile_complete_required
+def sources_api():
+    return jsonify(_sources_payload(current_app.config["DATABASE"], current_user.id))
+
+
+@bp.route("/login")
+def login():
+    if current_user.is_authenticated:
+        return redirect("/")
+    return render_template("login.html")
+
+
+@bp.route("/register")
+def register():
+    if current_user.is_authenticated:
+        return redirect("/")
+    return render_template("register.html")
+
+
+@bp.route("/api/health")
+def health():
+    return jsonify({"ok": True})
+
+
+@bp.route("/api/jobs")
+@login_required
+@profile_complete_required
+def jobs():
+    conn = get_db(current_app.config["DATABASE"])
+    try:
+        rows = conn.execute(
+            """
+            SELECT j.url, j.title, j.company, j.location, j.date_posted,
+                   j.source, j.description, j.direct_url,
+                   j.direct_url_status, s.status
+            FROM jobs j
+            LEFT JOIN job_status s
+                   ON j.url = s.url AND s.user_id = ?
+            ORDER BY j.last_seen DESC, j.date_posted DESC
+            """,
+            (current_user.id,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    result = []
+    for r in rows:
+        job = {
+            "url": r["url"],
+            "title": r["title"],
+            "company": r["company"],
+            "location": r["location"],
+            "date_posted": r["date_posted"],
+            "source": r["source"],
+            "description": r["description"],
+            "status": r["status"],
+            "direct_url": r["direct_url"] or r["url"],
+            "direct_url_status": r["direct_url_status"] or "",
+            "direct_url_resolved": bool(r["direct_url"] and r["direct_url"] != r["url"]),
+        }
+        job["job_level"], job["job_type"] = classify_job(job)
+        result.append(job)
+    return jsonify(result)
+
+
+@bp.route("/api/saved-searches", methods=["GET", "POST"])
+@login_required
+@profile_complete_required
+def saved_searches_api():
+    db_path = current_app.config["DATABASE"]
+    if request.method == "GET":
+        return jsonify({"searches": list_saved_searches(db_path, current_user.id)})
+    data = _json_body()
+    if data is None:
+        return jsonify({"error": "Invalid JSON"}), 400
+    try:
+        search = remember_search(db_path, current_user.id, data)
+    except SavedSearchValidationError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify({"ok": True, "search": search})
+
+
+@bp.route("/api/saved-searches/<int:search_id>", methods=["DELETE"])
+@login_required
+@profile_complete_required
+def saved_search_delete(search_id):
+    deleted = delete_saved_search(
+        current_app.config["DATABASE"], current_user.id, search_id
+    )
+    if not deleted:
+        return jsonify({"error": "Saved search not found"}), 404
+    return jsonify({"ok": True, "id": search_id})
+
+
+@bp.route("/api/status", methods=["GET"])
+@login_required
+@profile_complete_required
+def get_status():
+    conn = get_db(current_app.config["DATABASE"])
+    try:
+        rows = conn.execute(
+            "SELECT url, status FROM job_status WHERE user_id = ?",
+            (current_user.id,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    result = {}
+    for row in rows:
+        key = base64.b64encode(f"{row['url']}|".encode("utf-8")).decode("ascii")
+        result[key] = row["status"]
+    return jsonify(result)
+
+
+@bp.route("/api/status", methods=["POST", "PUT"])
+@login_required
+@profile_complete_required
+def set_status():
+    data = _json_body()
+    if data is None:
+        return jsonify({"error": "Invalid JSON"}), 400
+
+    raw_url = data.get("url") or ""
+    if not isinstance(raw_url, str):
+        raw_url = ""
+    key = data.get("key") or ""
+    status = data.get("status")
+
+    # Backward compatibility: derive url from the base64 "url|" key.
+    if not raw_url and isinstance(key, str) and key:
+        try:
+            decoded = base64.b64decode(key).decode("utf-8", errors="replace")
+            raw_url = decoded.split("|")[0]
+        except Exception:
+            pass
+
+    if not raw_url:
+        return jsonify({"error": "Missing url"}), 400
+
+    if status is not None and status not in ("applied", "ignored"):
+        return jsonify({"error": f"Invalid status: {status}"}), 400
+
+    conn = get_db(current_app.config["DATABASE"])
+    try:
+        if status is None:
+            conn.execute(
+                "DELETE FROM job_status WHERE user_id = ? AND url = ?",
+                (current_user.id, raw_url),
+            )
+            action = "cleared"
+        else:
+            conn.execute(
+                """
+                INSERT INTO job_status (user_id, url, status, updated_at)
+                VALUES (?, ?, ?, datetime('now'))
+                ON CONFLICT(user_id, url) DO UPDATE SET
+                    status = excluded.status,
+                    updated_at = datetime('now')
+                """,
+                (current_user.id, raw_url, status),
+            )
+            action = "saved"
+        conn.commit()
+    finally:
+        conn.close()
+
+    return jsonify(
+        {"ok": True, "url": raw_url, "status": status, "action": action}
+    )
+
+
+@bp.route("/api/status/<path:raw_url>", methods=["DELETE"])
+@login_required
+@profile_complete_required
+def delete_status(raw_url):
+    conn = get_db(current_app.config["DATABASE"])
+    try:
+        conn.execute(
+            "DELETE FROM job_status WHERE user_id = ? AND url = ?",
+            (current_user.id, raw_url),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return jsonify({"ok": True, "url": raw_url, "action": "deleted"})
+
+
+# ---------------------------------------------------------------------------
+# Per-job detail page + AI document generation
+# ---------------------------------------------------------------------------
+
+@bp.route("/job")
+@login_required
+@profile_complete_required
+def job_detail():
+    url = (request.args.get("url") or "").strip()
+    conn = get_db(current_app.config["DATABASE"])
+    try:
+        row = None
+        doc = None
+        if url:
+            row = conn.execute(
+                """
+                SELECT j.url, j.title, j.company, j.location, j.date_posted,
+                       j.source, j.description, j.direct_url,
+                       j.direct_url_status, s.status
+                FROM jobs j
+                LEFT JOIN job_status s
+                       ON j.url = s.url AND s.user_id = ?
+                WHERE j.url = ?
+                """,
+                (current_user.id, url),
+            ).fetchone()
+            if row is not None:
+                doc = get_generated_document(conn, current_user.id, url)
+    finally:
+        conn.close()
+
+    if row is None:
+        return (
+            '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            "<title>Job not found - Wueh!</title></head><body>"
+            "<main><h1>Job not found</h1>"
+            '<p>This job is no longer available. <a href="/">Back to jobs</a></p>'
+            "</main></body></html>",
+            404,
+        )
+
+    job = {
+        "url": row["url"],
+        "title": row["title"],
+        "company": row["company"],
+        "location": row["location"],
+        "date_posted": row["date_posted"],
+        "source": row["source"],
+        "description": row["description"],
+        "status": row["status"],
+        "direct_url": row["direct_url"] or row["url"],
+        "direct_url_status": row["direct_url_status"] or "",
+    }
+    job["job_level"], job["job_type"] = classify_job(job)
+    user = _current_user_payload()
+    return render_template(
+        "job.html",
+        job=job,
+        user=user,
+        existing=_existing_payload(doc),
+        candidate=CANDIDATE_PROFILE,
+    )
+
+
+@bp.route("/api/jobs/generate", methods=["POST"])
+@login_required
+@profile_complete_required
+def generate_job_application():
+    data = _json_body()
+    if data is None:
+        return jsonify({"error": "Invalid JSON"}), 400
+    raw_url = data.get("url")
+    url = raw_url.strip() if isinstance(raw_url, str) else ""
+    if not url:
+        return jsonify({"error": "Missing url"}), 400
+    force = bool(data.get("force"))
+
+    conn = get_db(current_app.config["DATABASE"])
+    try:
+        job_row = conn.execute(
+            """
+            SELECT url, title, company, location, date_posted, source, description
+            FROM jobs WHERE url = ?
+            """,
+            (url,),
+        ).fetchone()
+    finally:
+        conn.close()
+    if job_row is None:
+        return jsonify({"error": "Job not found"}), 404
+    job = {key: job_row[key] for key in job_row.keys()}
+
+    try:
+        result = ai.generate_application(
+            current_app.config["DATABASE"],
+            current_user.id,
+            job,
+            _generated_dir(),
+            force=force,
+        )
+    except ai.AIError as exc:
+        return jsonify({"error": str(exc)}), exc.status_code
+    except Exception:
+        current_app.logger.exception("Unexpected error while generating application")
+        return jsonify({"error": "AI generation failed unexpectedly"}), 502
+
+    doc_id = result["id"]
+    return jsonify(
+        {
+            "ok": True,
+            "cached": result["cached"],
+            "cv": {
+                "text": result["cv_text"],
+                "pdf_url": f"/api/jobs/artifacts/{doc_id}/cv.pdf",
+            },
+            "cover_letter": {
+                "text": result["cover_letter_text"],
+                "pdf_url": f"/api/jobs/artifacts/{doc_id}/cover_letter.pdf",
+            },
+            "email": {
+                "subject": result["email_subject"],
+                "body": result["email_body"],
+            },
+            "provider": result["provider"],
+            "model": result["model"],
+            "generated_at": result["created_at"],
+            "limits": {"user_remaining_today": result["user_remaining_today"]},
+        }
+    )
+
+
+@bp.route("/api/jobs/artifacts/<int:doc_id>/<kind>", methods=["GET"])
+@login_required
+@profile_complete_required
+def job_artifact(doc_id, kind):
+    if kind not in ("cv.pdf", "cover_letter.pdf"):
+        abort(404)
+    conn = get_db(current_app.config["DATABASE"])
+    try:
+        doc = conn.execute(
+            "SELECT * FROM generated_documents WHERE id = ?", (doc_id,)
+        ).fetchone()
+    finally:
+        conn.close()
+    # Do not reveal whether another user's document exists.
+    if doc is None or doc["user_id"] != current_user.id:
+        abort(404)
+    path = doc["cv_pdf_path"] if kind == "cv.pdf" else doc["cover_pdf_path"]
+    if not path or not os.path.isfile(path):
+        abort(404)
+    name = CANDIDATE_PROFILE.get("full_name", "Candidate").replace(" ", "_")
+    label = "CV" if kind == "cv.pdf" else "Cover_Letter"
+    response = send_file(
+        path,
+        mimetype="application/pdf",
+        as_attachment=False,
+        download_name=f"{name}_{label}.pdf",
+        max_age=0,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response

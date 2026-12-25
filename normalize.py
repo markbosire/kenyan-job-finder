@@ -4,7 +4,7 @@ from datetime import datetime
 
 lgr = logging.getLogger()
 
-SHARED_FIELDS = ['title', 'company', 'location', 'url', 'date_posted', 'source', 'description', 'job_id']
+SHARED_FIELDS = ['title', 'company', 'location', 'url', 'date_posted', 'source', 'description', 'job_id', 'direct_url']
 
 
 def dedup_hash(job):
@@ -23,6 +23,7 @@ def normalize_jobspy_row(row):
         'source': f"JobSpy/{str(row.get('site', '')).capitalize()}" if row.get('site') else 'JobSpy',
         'description': str(row.get('description') or ''),
         'job_id': str(row.get('id') or ''),
+        'direct_url': str(row.get('job_url_direct') or ''),
     }
 
 
@@ -36,11 +37,12 @@ def normalize_kenya_row(row):
         'source': str(row.get('source') or 'Kenya'),
         'description': str(row.get('description') or row.get('desc') or ''),
         'job_id': str(row.get('job_id') or ''),
+        'direct_url': str(row.get('direct_url') or row.get('apply_url') or ''),
     }
 
 
-SKIP_SOURCES = {'bebee', 'whatjobs', 'cosmoquick'}
-SKIP_URLS = {'greatkenyanjobs.com', 'bebee.com', 'cosmoquick.com', 'whatjobs.com'}
+SKIP_SOURCES = {'bebee', 'cosmoquick'}
+SKIP_URLS = {'bebee.com', 'cosmoquick.com'}
 
 
 def _skip_source(job):

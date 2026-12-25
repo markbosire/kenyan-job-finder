@@ -4,6 +4,13 @@ __pycache__/
 venv/
 env/
 data/jobs.db
+data/jobs.db-wal
+data/jobs.db-shm
+data/scanned_pages.db
+data/scanned_pages.db-wal
+data/scanned_pages.db-shm
+data/generated/
+data/*.log
 data/report.html
 output/
 *.pkl

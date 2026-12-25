@@ -59,7 +59,7 @@ def build_report():
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Kenyan Job Finder — Report</title>
+<title>Wueh! — Report</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500&family=Inter:wght@400;500&family=PT+Mono&display=swap" rel="stylesheet">
 <style>
@@ -277,7 +277,7 @@ def build_report():
     <div class="frame-head">Jobs pipeline — aggregator feed</div>
     <div class="brand">
       <small>Kenya market</small>
-      <h1>Kenyan Job Finder</h1>
+      <h1>Wueh!</h1>
       <p id="header-sub">Loading...</p>
     </div>
   </div>

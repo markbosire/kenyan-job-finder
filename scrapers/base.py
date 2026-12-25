@@ -10,18 +10,15 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from bs4 import BeautifulSoup
 from fake_useragent import UserAgent
 from .utils import validate_and_parse_url, get_job_id
+from relevance import matches_keywords as _relevance_matches
+from relevance import job_matches_query
 
 lgr = logging.getLogger()
 
 
 def matches_keywords(text, keywords):
-    if not keywords:
-        return True
-    text_lower = text.lower()
-    for kw in keywords:
-        if kw.lower() in text_lower:
-            return True
-    return False
+    """Query-aware local keyword match (phrase + role synonyms, word-bounded)."""
+    return _relevance_matches(text, keywords)
 
 
 class ScraperBase:
@@ -42,15 +39,11 @@ class ScraperBase:
         raise NotImplementedError
 
     def filter_by_keywords(self, jobs):
+        """Strict per-source query filter (title must match query + synonyms)."""
         if not self.keywords:
             return jobs
-        filtered = []
-        for job in jobs:
-            title = job.get('title', '') or ''
-            description = job.get('description', '') or ''
-            combined = title + ' ' + description
-            if matches_keywords(combined, self.keywords):
-                filtered.append(job)
+        filtered = [job for job in jobs
+                    if job_matches_query(job, self.keywords, title_only=True)]
         lgr.info(f'Keyword filter: {len(jobs)} -> {len(filtered)} jobs kept')
         return filtered
 

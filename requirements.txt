@@ -8,3 +8,9 @@ python-jobspy>=1.1
 pandas>=1.5
 python-dateutil>=2.8
 playwright>=1.40
+Flask>=3.0
+Flask-Login>=0.6.3
+waitress>=3.0
+fpdf2>=2.7
+# stealth browser for WAF-protected job boards (UNICEF); uses system Chrome/Chromium
+nodriver>=0.50.99

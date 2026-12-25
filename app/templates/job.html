@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{ (job.title or 'Job detail') if job else 'Job detail' }} — Wueh!</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500&family=Inter:wght@400;500&family=PT+Mono&display=swap" rel="stylesheet">
+<style>
+  :root{--paper:#ECEFEC;--line:#D9E0DB;--line-strong:#9FADA4;--ink:#12181F;--ink-soft:#57675F;--icon:#3E4A44;--green:#15803D;--green-soft:#DCF3E3;--red:#B0413E;--red-ink:#8E2A27;--red-soft:#F6E8E7;--slate:#5C6B7A;}
+  *{box-sizing:border-box;margin:0;padding:0;}
+  body{background:var(--paper);color:var(--ink);font-family:'Inter',sans-serif;padding:0 0 100px;}
+  .page{max-width:1240px;margin:0 auto;padding:32px 24px 0;}
+  .frame{border:1px solid var(--line);margin-bottom:-1px;background:#fff;}
+  .frame-head{display:flex;justify-content:center;align-items:center;gap:8px;border-bottom:1px solid var(--line);padding:12px 16px;text-align:center;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--ink-soft);}
+  .ic{width:14px;height:14px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;vertical-align:-2px;}
+
+  .navbar{position:sticky;top:0;z-index:50;background:#fff;border-bottom:1px solid var(--line);}
+  .nav-inner{max-width:1240px;margin:0 auto;padding:0 24px;min-height:58px;display:flex;align-items:stretch;gap:0;}
+  .nav-brand{display:flex;align-items:center;padding-right:22px;border-right:1px solid var(--line);font-family:'IBM Plex Sans',sans-serif;font-weight:500;font-size:17px;color:var(--ink);text-decoration:none;letter-spacing:-0.01em;white-space:nowrap;flex:0 0 auto;}
+  .nav-brand:hover{color:var(--green);}
+  .nav-brand:focus-visible{outline:2px solid var(--green);outline-offset:-2px;}
+  .nav-links{display:flex;align-items:stretch;gap:0;}
+  .nav-item{display:inline-flex;align-items:center;gap:8px;padding:0 18px;border-right:1px solid var(--line);font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--ink-soft);text-decoration:none;white-space:nowrap;background:transparent;}
+  a.nav-item:hover{background:#F4F6F8;color:var(--ink);}
+  .nav-item.active{color:var(--green);background:var(--green-soft);}
+  .nav-item:focus-visible{outline:2px solid var(--green);outline-offset:-2px;}
+  .nav-item.disabled{color:var(--line-strong);cursor:not-allowed;pointer-events:none;}
+  .nav-account{margin-left:auto;display:flex;align-items:stretch;min-width:0;border-left:1px solid var(--line);}
+  .nav-user{display:block;min-width:0;max-width:320px;padding:0 16px;line-height:58px;border-right:1px solid var(--line);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:'PT Mono',monospace;font-size:10.5px;letter-spacing:0.02em;color:var(--ink-soft);}
+  .nav-user .ic{margin-right:7px;}
+  #account-name{color:var(--ink);}
+  #account-email{color:var(--ink-soft);margin-left:4px;}
+  .logout-btn{flex:0 0 auto;display:inline-flex;align-items:center;gap:8px;border:none;border-radius:0;background:#fff;padding:0 18px;font-family:'PT Mono',monospace;font-size:10.5px;letter-spacing:0.08em;text-transform:uppercase;color:var(--ink-soft);cursor:pointer;}
+  .logout-btn:hover:not(:disabled){background:#F4F6F8;color:var(--ink);}
+  .logout-btn:focus-visible{outline:2px solid var(--green);outline-offset:-2px;}
+  .logout-btn:disabled{opacity:0.5;cursor:default;}
+  @media(max-width:700px){
+    .nav-inner{padding:0 14px;min-height:52px;flex-wrap:wrap;}
+    .nav-brand{flex:1 1 auto;font-size:15px;padding-right:12px;min-height:48px;}
+    .nav-account{margin-left:0;border-left:none;}
+    .nav-user{max-width:132px;padding:0 10px;line-height:52px;font-size:9.5px;}
+    .nav-user .ic{display:none;}
+    #account-email{display:none;}
+    .logout-btn{padding:0 12px;font-size:10px;gap:6px;}
+    .nav-links{order:3;width:calc(100% + 28px);border-top:1px solid var(--line);margin:0 -14px;}
+    .nav-item{flex:1;justify-content:center;padding:12px 8px;border-right:none;border-left:1px solid var(--line);gap:6px;}
+    .nav-item:first-child{border-left:none;}
+  }
+
+  .brand{padding:42px 40px 36px;text-align:center;}
+  .brand small{display:block;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.15em;color:var(--green);text-transform:uppercase;margin-bottom:14px;}
+  .brand h1{font-family:'IBM Plex Sans',sans-serif;font-weight:500;font-size:34px;line-height:1.15;overflow-wrap:anywhere;}
+  .brand p{font-family:'PT Mono',monospace;font-size:12.5px;color:var(--ink-soft);margin-top:14px;letter-spacing:0.01em;overflow-wrap:anywhere;}
+
+  .detail{padding:32px 40px 36px;}
+  .detail-top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;}
+  .detail-heading h1{font-family:'IBM Plex Sans',sans-serif;font-weight:500;font-size:26px;line-height:1.2;overflow-wrap:anywhere;}
+  .detail-meta{display:flex;align-items:center;gap:6px 18px;flex-wrap:wrap;margin-top:12px;font-family:'PT Mono',monospace;font-size:12px;color:var(--ink-soft);}
+  .meta-item{display:inline-flex;align-items:center;gap:6px;overflow-wrap:anywhere;}
+  .meta-item .ic{color:var(--icon);}
+  .meta-item.nodate,.meta-item.nodate .ic{color:#A4ABB3;}
+  .badges{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+  .badge{display:inline-flex;align-items:center;gap:6px;font-family:'PT Mono',monospace;font-size:10.5px;letter-spacing:0.06em;text-transform:uppercase;padding:5px 10px;border-radius:999px;border:1px solid var(--line);color:var(--ink-soft);background:#F4F6F8;white-space:nowrap;}
+  .badge .ic{color:var(--icon);}
+  .badge.status-applied{color:var(--green);border-color:#B7DCC2;background:var(--green-soft);}
+  .badge.status-ignored{color:var(--ink-soft);border-color:var(--line-strong);background:#EEF0F2;}
+  .detail-meta-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:16px;}
+  .open-link{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:34px;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.02em;padding:6px 13px;border-radius:5px;background:#fff;color:var(--ink);border:1px solid var(--line-strong);text-decoration:none;white-space:nowrap;}
+  .open-link:hover{border-color:var(--green);color:var(--green);}
+  .open-link:focus-visible{outline:2px solid var(--green);outline-offset:2px;}
+  .open-link[data-dest]::after{content:attr(data-dest);position:absolute;left:0;bottom:calc(100% + 8px);z-index:40;display:block;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:6px 9px;border-radius:4px;background:var(--ink);color:#fff;font-family:'PT Mono',monospace;font-size:10px;font-weight:400;letter-spacing:0.02em;line-height:1.35;opacity:0;visibility:hidden;transform:translateY(2px);transition:opacity 0.12s ease,transform 0.12s ease,visibility 0.12s;pointer-events:none;box-shadow:0 4px 12px rgba(18,24,31,0.16);}
+  .open-link[data-dest]:hover::after,.open-link[data-dest]:focus-visible::after{opacity:1;visibility:visible;transform:translateY(0);}
+  .description{margin-top:26px;padding-top:24px;border-top:1px solid var(--line);font-family:'IBM Plex Sans',sans-serif;font-size:14px;line-height:1.75;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;max-width:920px;}
+  .description.empty-desc{color:var(--ink-soft);font-style:italic;}
+
+  .kit-body{padding:30px 40px 36px;}
+  .kit-note{font-family:'IBM Plex Sans',sans-serif;font-size:13px;line-height:1.65;color:var(--ink-soft);background:#F4F6F8;border:1px solid var(--line);border-radius:5px;padding:11px 13px;margin-bottom:22px;}
+  .kit-note strong{color:var(--ink);font-weight:500;}
+  .kit-actions{display:flex;align-items:center;gap:14px;flex-wrap:wrap;}
+  .generate-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--green);color:#fff;border:1px solid var(--green);border-radius:5px;padding:13px 20px;font-family:'PT Mono',monospace;font-size:12px;letter-spacing:0.08em;text-transform:uppercase;cursor:pointer;transition:background 0.15s,border-color 0.15s;}
+  .generate-btn:hover:not(:disabled){background:#126B33;border-color:#126B33;}
+  .generate-btn:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
+  .generate-btn:disabled{opacity:0.6;cursor:not-allowed;}
+  .kit-status{font-family:'PT Mono',monospace;font-size:11.5px;color:var(--ink-soft);letter-spacing:0.02em;}
+  .kit-status[hidden]{display:none;}
+  .kit-meta{font-family:'PT Mono',monospace;font-size:10.5px;color:var(--ink-soft);letter-spacing:0.02em;margin-top:12px;line-height:1.6;}
+  .kit-meta[hidden]{display:none;}
+
+  .error-box{font-family:'IBM Plex Sans',sans-serif;font-size:13px;line-height:1.5;color:var(--red-ink);background:var(--red-soft);border:1px solid #E8C4C2;border-radius:5px;padding:11px 13px;margin-top:18px;}
+  .error-box[hidden]{display:none;}
+
+  .empty-state{margin-top:26px;border:1px dashed var(--line-strong);border-radius:5px;padding:34px 24px;text-align:center;background:#FAFBFC;}
+  .empty-state[hidden]{display:none;}
+  .empty-state .big{font-family:'IBM Plex Sans',sans-serif;font-weight:500;font-size:17px;color:var(--ink);margin-bottom:8px;}
+  .empty-state p{font-family:'IBM Plex Sans',sans-serif;font-size:13px;line-height:1.65;color:var(--ink-soft);max-width:520px;margin:0 auto;}
+
+  .outputs{margin-top:28px;display:grid;gap:22px;max-width:980px;}
+  .outputs[hidden]{display:none;}
+  .output-frame{border:1px solid var(--line);background:#fff;}
+  .output-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:10px 16px;background:#F8F9FA;}
+  .output-head h2{font-family:'PT Mono',monospace;font-weight:400;font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--ink-soft);}
+  .download-link{font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.04em;color:var(--green);text-decoration:none;font-weight:600;white-space:nowrap;}
+  .download-link:hover{border-bottom:1px solid var(--green);}
+  .download-link:focus-visible{outline:2px solid var(--green);outline-offset:3px;border-radius:2px;}
+  .download-link[hidden]{display:none;}
+  .output-body{padding:20px 22px;}
+  .output-text{font-family:'IBM Plex Sans',sans-serif;font-size:13.5px;line-height:1.7;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;}
+  .email-subject{font-family:'IBM Plex Sans',sans-serif;font-weight:500;font-size:14px;color:var(--ink);margin-bottom:10px;overflow-wrap:anywhere;}
+  .email-body{font-family:'IBM Plex Sans',sans-serif;font-size:13.5px;line-height:1.7;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;}
+  .email-tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px solid var(--line);}
+  .copy-btn{font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.03em;padding:7px 14px;border-radius:5px;border:1px solid var(--line-strong);background:#fff;color:var(--ink-soft);cursor:pointer;}
+  .copy-btn:hover:not(:disabled){border-color:var(--ink);color:var(--ink);background:#EEF0F2;}
+  .copy-btn:focus-visible{outline:2px solid var(--green);outline-offset:2px;}
+  .copy-btn:disabled{opacity:0.5;cursor:default;}
+  .copy-status{font-family:'PT Mono',monospace;font-size:11px;color:var(--green);letter-spacing:0.02em;}
+  .copy-status.error{color:var(--red-ink);}
+
+  @media(max-width:700px){
+    body{padding:0 0 80px;}
+    .brand{padding:32px 22px 28px;}
+    .brand h1{font-size:26px;}
+    .detail,.kit-body{padding:24px 22px 28px;}
+    .detail-heading h1{font-size:22px;}
+    .output-head{padding:9px 12px;}
+    .output-body{padding:16px 14px;}
+  }
+  @media(max-width:700px){.page{padding:24px 14px 0;}}
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+  <symbol id="i-briefcase" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 13h18"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+  <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></symbol>
+  <symbol id="i-feed" viewBox="0 0 24 24"><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 11h18"/></symbol>
+  <symbol id="i-building" viewBox="0 0 24 24"><path d="M5 21V4a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v17M16 9h3a1 1 0 0 1 1 1v11M3 21h18M9 7h3M9 11h3M9 15h3"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M19 10c0 5-7 11-7 11s-7-6-7-11a7 7 0 0 1 14 0z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+  <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M11 3l1.8 4.7L17.5 9.5l-4.7 1.8L11 16l-1.8-4.7L4.5 9.5l4.7-1.8zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8M8 17h5"/></symbol>
+</svg>
+{% set ex = existing or {} %}
+{% set job_url = (job.url or '') if job else '' %}
+{% set direct_url = ((job.direct_url or job_url) if job else '') %}
+{% set is_http = direct_url.startswith('http://') or direct_url.startswith('https://') %}
+{% set direct_host = direct_url.split('//', 1)[-1].split('/', 1)[0].replace('www.', '', 1) if is_http else '' %}
+{% set dest_prefix = 'Direct' if job and job.direct_url and job.direct_url != job_url else 'Source' %}
+{% set dest_label = (dest_prefix ~ (' · ' ~ direct_host if direct_host else '')) if is_http else '' %}
+{% set uname = (user.get('name') if user else '') or (user.get('email') if user else '') or 'Signed in' %}
+{% set uemail = (user.get('email') if user else '') or '' %}
+{% set job_status = (job.status or '') if job else '' %}
+{% set cv_url_raw = ex.get('cv_pdf_url') or '' %}
+{% set cover_url_raw = ex.get('cover_pdf_url') or '' %}
+<header class="navbar">
+  <div class="nav-inner">
+    <a class="nav-brand" href="/">Wueh!</a>
+    <nav class="nav-links" aria-label="Main navigation">
+      <a class="nav-item active" href="/"><svg class="ic" aria-hidden="true"><use href="#i-briefcase"/></svg>Jobs</a>
+      <a class="nav-item" href="/sources"><svg class="ic" aria-hidden="true"><use href="#i-layers"/></svg>Sources</a>
+      <a class="nav-item" href="/profile"><svg class="ic" aria-hidden="true"><use href="#i-user"/></svg>Profile</a>
+    </nav>
+    <div class="nav-account">
+      <span class="nav-user"><svg class="ic" aria-hidden="true"><use href="#i-user"/></svg><span id="account-name">{{ uname }}</span>{% if uemail and uemail != uname %} <span id="account-email">({{ uemail }})</span>{% endif %}</span>
+      <button type="button" id="logout-btn" class="logout-btn"><svg class="ic" aria-hidden="true"><use href="#i-logout"/></svg>Logout</button>
+    </div>
+  </div>
+</header>
+<div class="page">
+
+  <div class="frame">
+    <div class="frame-head"><svg class="ic" aria-hidden="true"><use href="#i-feed"/></svg>Wueh! — job detail</div>
+    <div class="brand">
+      <small>Kenya market</small>
+      <h1>Job detail</h1>
+      <p>Review the role, then build a tailored CV, cover letter and email.</p>
+    </div>
+  </div>
+
+  <div class="section-gap" style="height:36px;"></div>
+
+  <div class="frame">
+    <div class="frame-head"><svg class="ic" aria-hidden="true"><use href="#i-briefcase"/></svg>Role overview</div>
+    <div class="detail">
+      <div class="detail-top">
+        <div class="detail-heading">
+          <h1>{{ (job.title or 'Untitled role') if job else 'Untitled role' }}</h1>
+          <div class="detail-meta">
+            <span class="meta-item"><svg class="ic" aria-hidden="true"><use href="#i-building"/></svg>{{ ((job.company or 'Unknown company') if job else 'Unknown company') }}</span>
+            <span class="meta-item"><svg class="ic" aria-hidden="true"><use href="#i-pin"/></svg>{{ ((job.location or 'Location not listed') if job else 'Location not listed') }}</span>
+          </div>
+        </div>
+        <div class="badges">
+          {% if job and job.source %}<span class="badge source"><svg class="ic" aria-hidden="true"><use href="#i-globe"/></svg>{{ job.source }}</span>{% endif %}
+          {% if job and job.job_level %}<span class="badge level"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg>{{ job.job_level }}</span>{% endif %}
+          {% if job and job.job_type %}<span class="badge type"><svg class="ic" aria-hidden="true"><use href="#i-bolt"/></svg>{{ job.job_type }}</span>{% endif %}
+          {% if job_status == 'applied' %}<span class="badge status-applied">Applied</span>{% elif job_status == 'ignored' %}<span class="badge status-ignored">Ignored</span>{% endif %}
+        </div>
+      </div>
+      <div class="detail-meta-row">
+        <span class="meta-item{% if not (job and job.date_posted) %} nodate{% endif %}"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg>{% if job and job.date_posted %}Posted {{ job.date_posted }}{% else %}Date not listed{% endif %}</span>
+        {% if is_http %}
+        <a class="open-link" href="{{ direct_url }}" target="_blank" rel="noopener noreferrer"{% if is_http %} data-dest="{{ dest_label }}" aria-label="Job posting: {{ dest_label }} (opens in a new tab)"{% endif %}><svg class="ic" aria-hidden="true"><use href="#i-external"/></svg>Job posting</a>
+        {% endif %}
+      </div>
+      {% if job and job.description %}
+      <div class="description">{{ job.description }}</div>
+      {% else %}
+      <div class="description empty-desc">No description was provided for this role.</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="frame">
+    <div class="frame-head"><svg class="ic" aria-hidden="true"><use href="#i-sparkles"/></svg>AI application kit</div>
+    <div class="kit-body">
+      <p class="kit-note"><strong>Heads up:</strong> Your profile is a fictional placeholder for now, so treat the generated CV, cover letter and email as a starting draft and edit them before sending.</p>
+      <div class="kit-actions">
+        <button type="button" id="generate-btn" class="generate-btn"{% if ex %} data-has-existing="1"{% endif %}><svg class="ic" aria-hidden="true"><use href="#i-sparkles"/></svg><span id="generate-label">{{ 'Regenerate CV, cover letter & email' if ex else 'Generate CV, cover letter & email' }}</span></button>
+        <span id="kit-status" class="kit-status" role="status" aria-live="polite" hidden></span>
+      </div>
+      <div id="kit-meta" class="kit-meta"{% if not ex %} hidden{% endif %}>
+        <span id="kit-meta-text">{% if ex %}
+        {% set meta_parts = [] %}
+        {% if ex.get('provider') %}{% set _ = meta_parts.append('Provider: ' ~ ex.get('provider')) %}{% endif %}
+        {% if ex.get('model') %}{% set _ = meta_parts.append('Model: ' ~ ex.get('model')) %}{% endif %}
+        {% if ex.get('created_at') %}{% set _ = meta_parts.append('Generated: ' ~ ex.get('created_at')) %}{% endif %}
+        {{ meta_parts|join(' · ') }}
+        {% endif %}</span>
+        <span id="remaining-note" hidden></span>
+      </div>
+      <div id="gen-error" class="error-box" role="alert" aria-live="assertive" hidden></div>
+
+      {% if not ex %}
+      <div id="empty-state" class="empty-state">
+        <div class="big">No application kit yet</div>
+        <p>Click the button above to generate an ATS-friendly CV PDF, a tailored cover letter PDF, and an application email for this role.</p>
+      </div>
+      {% endif %}
+
+      <div id="outputs" class="outputs"{% if not ex %} hidden{% endif %}>
+        <div class="output-frame">
+          <div class="output-head">
+            <h2>CV</h2>
+            {% if cv_url_raw.startswith('http://') or cv_url_raw.startswith('https://') or (cv_url_raw.startswith('/') and not cv_url_raw.startswith('//')) %}
+            <a id="cv-download" class="download-link" href="{{ cv_url_raw }}" target="_blank" rel="noopener noreferrer">Download CV PDF &darr;</a>
+            {% else %}
+            <a id="cv-download" class="download-link" target="_blank" rel="noopener noreferrer" hidden>Download CV PDF &darr;</a>
+            {% endif %}
+          </div>
+          <div class="output-body">
+            <pre id="cv-text" class="output-text">{{ ex.get('cv_text') or '' }}</pre>
+          </div>
+        </div>
+
+        <div class="output-frame">
+          <div class="output-head">
+            <h2>Cover letter</h2>
+            {% if cover_url_raw.startswith('http://') or cover_url_raw.startswith('https://') or (cover_url_raw.startswith('/') and not cover_url_raw.startswith('//')) %}
+            <a id="cover-download" class="download-link" href="{{ cover_url_raw }}" target="_blank" rel="noopener noreferrer">Download cover letter PDF &darr;</a>
+            {% else %}
+            <a id="cover-download" class="download-link" target="_blank" rel="noopener noreferrer" hidden>Download cover letter PDF &darr;</a>
+            {% endif %}
+          </div>
+          <div class="output-body">
+            <pre id="cover-text" class="output-text">{{ ex.get('cover_letter_text') or '' }}</pre>
+          </div>
+        </div>
+
+        <div class="output-frame">
+          <div class="output-head">
+            <h2>Application email</h2>
+          </div>
+          <div class="output-body">
+            <div id="email-subject" class="email-subject">{% if ex.get('email_subject') %}Subject: {{ ex.get('email_subject') }}{% elif ex %}Subject: (not provided){% endif %}</div>
+            <pre id="email-body" class="email-body">{{ ex.get('email_body') or '' }}</pre>
+            <div class="email-tools">
+              <button type="button" id="copy-email" class="copy-btn">Copy email</button>
+              <span id="copy-status" class="copy-status" role="status" aria-live="polite"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script type="application/json" id="job-config-data">{{ {'url': job_url, 'existing': existing}|tojson }}</script>
+<script>
+(function(){
+  const config = JSON.parse(document.getElementById('job-config-data').textContent || '{}');
+  const JOB_URL = config.url || '';
+  const existing = config.existing || null;
+
+  const generateBtn = document.getElementById('generate-btn');
+  const generateLabel = document.getElementById('generate-label');
+  const kitStatus = document.getElementById('kit-status');
+  const kitMeta = document.getElementById('kit-meta');
+  const kitMetaText = document.getElementById('kit-meta-text');
+  const remainingNote = document.getElementById('remaining-note');
+  const errorBox = document.getElementById('gen-error');
+  const emptyState = document.getElementById('empty-state');
+  const outputs = document.getElementById('outputs');
+  const cvText = document.getElementById('cv-text');
+  const coverText = document.getElementById('cover-text');
+  const cvDownload = document.getElementById('cv-download');
+  const coverDownload = document.getElementById('cover-download');
+  const emailSubject = document.getElementById('email-subject');
+  const emailBody = document.getElementById('email-body');
+  const copyBtn = document.getElementById('copy-email');
+  const copyStatus = document.getElementById('copy-status');
+  const logoutBtn = document.getElementById('logout-btn');
+  const IDLE_LABEL = 'Generate CV, cover letter & email';
+  const REGEN_LABEL = 'Regenerate CV, cover letter & email';
+
+  function safeLinkUrl(value){
+    if (!value) return null;
+    const raw = String(value).trim();
+    if (/^https?:\/\//i.test(raw)) {
+      try {
+        const parsed = new URL(raw);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.href;
+      } catch (_) {}
+      return null;
+    }
+    if (raw.charAt(0) === '/' && raw.charAt(1) !== '/') return raw;
+    return null;
+  }
+
+  function setDownloadLink(anchor, url){
+    const safe = safeLinkUrl(url);
+    if (safe){
+      anchor.href = safe;
+      anchor.hidden = false;
+    } else {
+      anchor.removeAttribute('href');
+      anchor.hidden = true;
+    }
+  }
+
+  function showError(message){
+    errorBox.textContent = message;
+    errorBox.hidden = false;
+  }
+
+  function clearError(){
+    errorBox.textContent = '';
+    errorBox.hidden = true;
+  }
+
+  function setStatus(message){
+    if (message){
+      kitStatus.textContent = message;
+      kitStatus.hidden = false;
+    } else {
+      kitStatus.textContent = '';
+      kitStatus.hidden = true;
+    }
+  }
+
+  function setPending(pending){
+    generateBtn.disabled = pending;
+    generateLabel.textContent = pending ? 'Writing your CV and cover letter\u2026' : (outputs.hidden ? IDLE_LABEL : REGEN_LABEL);
+    generateBtn.setAttribute('aria-busy', pending ? 'true' : 'false');
+  }
+
+  function updateMeta(provider, model, generatedAt, remaining){
+    const parts = [];
+    if (provider) parts.push('Provider: ' + provider);
+    if (model) parts.push('Model: ' + model);
+    if (generatedAt) parts.push('Generated: ' + generatedAt);
+    kitMetaText.textContent = parts.join(' \u00b7 ');
+    if (remaining !== undefined && remaining !== null && remaining !== ''){
+      remainingNote.textContent = (parts.length ? ' \u00b7 ' : '') + remaining + ' generation' + (Number(remaining) === 1 ? '' : 's') + ' remaining today';
+      remainingNote.hidden = false;
+    } else {
+      remainingNote.textContent = '';
+      remainingNote.hidden = true;
+    }
+    kitMeta.hidden = !parts.length && remainingNote.hidden;
+  }
+
+  function renderEmail(){
+    const subject = (existing && existing.email_subject) || '';
+    const body = (existing && existing.email_body) || '';
+    emailSubject.textContent = subject ? ('Subject: ' + subject) : 'Subject: (not provided)';
+    emailBody.textContent = body;
+  }
+
+  function applyResult(data){
+    const cv = data.cv || {};
+    const cover = data.cover_letter || {};
+    const email = data.email || {};
+    cvText.textContent = cv.text || '';
+    coverText.textContent = cover.text || '';
+    emailSubject.textContent = email.subject ? ('Subject: ' + email.subject) : 'Subject: (not provided)';
+    emailBody.textContent = email.body || '';
+    setDownloadLink(cvDownload, cv.pdf_url);
+    setDownloadLink(coverDownload, cover.pdf_url);
+    if (emptyState) emptyState.hidden = true;
+    outputs.hidden = false;
+    const limits = data.limits || {};
+    updateMeta(data.provider, data.model, data.generated_at, limits.user_remaining_today);
+    copyStatus.textContent = '';
+    copyStatus.classList.remove('error');
+    copyBtn.disabled = false;
+  }
+
+  // Sync server-rendered initial state (no fetch needed; existing data is embedded).
+  if (existing){
+    renderEmail();
+    setDownloadLink(cvDownload, existing.cv_pdf_url);
+    setDownloadLink(coverDownload, existing.cover_pdf_url);
+    outputs.hidden = false;
+    if (emptyState) emptyState.hidden = true;
+    generateLabel.textContent = REGEN_LABEL;
+  } else {
+    outputs.hidden = true;
+    generateLabel.textContent = IDLE_LABEL;
+  }
+
+  generateBtn.addEventListener('click', async function(){
+    if (generateBtn.disabled) return;
+    clearError();
+    setPending(true);
+    setStatus('Writing your CV and cover letter\u2026');
+    const force = !outputs.hidden || !!existing;
+    try {
+      const resp = await fetch('/api/jobs/generate', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({ url: JOB_URL, force: force })
+      });
+      if (resp.status === 401){
+        window.location.href = '/login';
+        return;
+      }
+      let data = null;
+      try { data = await resp.json(); } catch (_) {}
+      if (!resp.ok){
+        let fallback = 'Unable to generate your application kit. Please try again.';
+        if (resp.status === 429) fallback = 'You have reached today\u2019s generation limit. Please try again tomorrow.';
+        else if (resp.status === 503) fallback = 'The AI service is temporarily unavailable. Please try again shortly.';
+        else if (resp.status === 404) fallback = 'This job could not be found.';
+        else if (resp.status === 400) fallback = 'This job could not be processed.';
+        else if (resp.status === 502) fallback = 'The AI service returned an invalid response. Please try again.';
+        showError((data && data.error) || fallback);
+        setStatus('');
+        setPending(false);
+        return;
+      }
+      if (!data || data.ok !== true){
+        showError((data && data.error) || 'Unable to generate your application kit. Please try again.');
+        setStatus('');
+        setPending(false);
+        return;
+      }
+      applyResult(data);
+      setStatus(data.cached ? 'Loaded your saved application kit.' : 'Your application kit is ready.');
+      generateLabel.textContent = REGEN_LABEL;
+      generateBtn.disabled = false;
+      generateBtn.setAttribute('aria-busy', 'false');
+    } catch (err){
+      showError('Unable to reach the server. Check your connection and try again.');
+      setStatus('');
+      setPending(false);
+    }
+  });
+
+  async function copyText(text){
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function'){
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (_) {}
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-1000px';
+      ta.style.left = '-1000px';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  copyBtn.addEventListener('click', async function(){
+    const subject = emailSubject.textContent.replace(/^Subject:\s*/, '');
+    const body = emailBody.textContent || '';
+    if (!body && !subject){
+      copyStatus.textContent = 'Nothing to copy yet';
+      copyStatus.classList.add('error');
+      return;
+    }
+    const text = 'Subject: ' + subject + '\n\n' + body;
+    copyBtn.disabled = true;
+    copyStatus.classList.remove('error');
+    copyStatus.textContent = 'Copying\u2026';
+    const ok = await copyText(text);
+    copyBtn.disabled = false;
+    if (ok){
+      copyStatus.textContent = 'Copied to clipboard';
+    } else {
+      copyStatus.textContent = 'Copy failed — select the text and copy manually';
+      copyStatus.classList.add('error');
+    }
+  });
+
+  logoutBtn.addEventListener('click', async function(){
+    logoutBtn.disabled = true;
+    try {
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+    } catch (_) {}
+    window.location.href = '/login';
+  });
+})();
+</script>
+</body>
+</html>

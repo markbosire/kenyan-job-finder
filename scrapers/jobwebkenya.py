@@ -59,6 +59,10 @@ class Jobwebkenya(ScraperBase):
         m = re.search(r'\s+at\s+(.+)$', title, re.IGNORECASE)
         return m.group(1).strip() if m else ''
 
+    def _job_id(self, url):
+        path = url.split('?', 1)[0].rstrip('/')
+        return path.rsplit('/', 1)[-1] if path else ''
+
     def _extract_location(self, item_text):
         m = re.search(r'Location:\s*(.+)', item_text)
         return m.group(1).strip() if m else ''
@@ -146,7 +150,8 @@ class Jobwebkenya(ScraperBase):
                     seen_urls[url] = {
                         'title': title, 'company': company, 'location': location,
                         'url': url, 'date_posted': date_posted, 'source': self.name,
-                        'description': description, 'job_id': '',
+                        'description': description,
+                        'job_id': self._job_id(url),
                     }
                     new_count += 1
 

@@ -4,7 +4,6 @@ from datetime import datetime, timedelta
 from bs4 import BeautifulSoup
 from .base import ScraperBase
 from .scanned_pages import compute_url_hash, is_page_unchanged, mark_page_scanned
-from .playwright_base import auto_page
 
 lgr = logging.getLogger()
 
@@ -22,19 +21,12 @@ class CodingKenya(ScraperBase):
     def _page_url(self, num):
         base = f'{self.base_url}/jobs/'
         if num <= 1:
-            return f'{base}?posted_before=7-days'
-        return f'{base}page/{num}/?posted_before=7-days'
+            return base
+        return f'{base}page/{num}/'
 
     def _fetch_page(self, url):
-        try:
-            with auto_page() as page:
-                page.goto(url, wait_until='domcontentloaded', timeout=30000)
-                page.wait_for_timeout(3000)
-                html = page.content()
-                if len(html) > 1000:
-                    return html
-        except Exception as e:
-            lgr.info(f"Playwright failed ({e}), falling back to requests")
+        # The listing is server-rendered. The old ?posted_before= query param now
+        # returns 502 from the site, so we fetch plain paginated pages and filter locally.
         return self.send_request(url, 'get')
 
     def _parse_date(self, item):
@@ -47,10 +39,18 @@ class CodingKenya(ScraperBase):
                 pass
         return None
 
+    def _job_id(self, url):
+        m = re.search(r'[?&]p=(\d+)', url)
+        if m:
+            return m.group(1)
+        path = url.split('?', 1)[0].rstrip('/')
+        return path.rsplit('/', 1)[-1] if path else ''
+
     def scrape(self):
         lgr.info(f"Scraping {self.name}")
 
         seen_urls = {}
+        cutoff = datetime.now() - timedelta(days=self.days_limit) if self.days_limit > 0 else None
         for page in range(1, 100):
             page_url = self._page_url(page)
             html = self._fetch_page(page_url)
@@ -62,9 +62,24 @@ class CodingKenya(ScraperBase):
                 lgr.info(f"  No jobs on page {page}")
                 break
 
-            page_urls = []
+            # Drop expired listings and, if requested, listings older than days_limit.
+            usable = []
             for item in items:
-                a = item.find('a')
+                classes = item.get('class') or []
+                if 'status-expired' in classes:
+                    continue
+                d = self._parse_date(item)
+                if cutoff is not None and d is not None and d < cutoff:
+                    continue
+                usable.append(item)
+
+            if not usable:
+                lgr.info(f"  All jobs expired/old on page {page} \u2014 stopping")
+                break
+
+            page_urls = []
+            for item in usable:
+                a = item.find('a', href=True)
                 if a and a.get('href'):
                     page_urls.append(a['href'])
 
@@ -75,8 +90,8 @@ class CodingKenya(ScraperBase):
             mark_page_scanned(self.name, page_url, url_hash)
 
             new_count = 0
-            for item in items:
-                a = item.find('a')
+            for item in usable:
+                a = item.find('a', href=True)
                 if not a:
                     continue
                 url = a.get('href', '')
@@ -85,6 +100,8 @@ class CodingKenya(ScraperBase):
 
                 title_el = item.find('h3', class_='job-listing-loop-job__title')
                 title = title_el.get_text(strip=True) if title_el else ''
+                if not title:
+                    continue
 
                 company = ''
                 company_div = item.find('div', class_='company')
@@ -100,21 +117,17 @@ class CodingKenya(ScraperBase):
                 loc_el = item.find('div', class_='job-location')
                 location = loc_el.get_text(strip=True) if loc_el else ''
 
-                date_posted = ''
                 d = self._parse_date(item)
-                if d:
-                    date_posted = d.strftime('%Y-%m-%d')
-                    if self.days_limit > 0 and d < datetime.now() - timedelta(days=self.days_limit):
-                        continue
+                date_posted = d.strftime('%Y-%m-%d') if d else ''
 
                 seen_urls[url] = {
                     'title': title, 'company': company, 'location': location,
                     'url': url, 'date_posted': date_posted, 'source': self.name,
-                    'description': '', 'job_id': '',
+                    'description': '', 'job_id': self._job_id(url),
                 }
                 new_count += 1
 
-            lgr.info(f"  Page {page}: {len(items)} items, {new_count} new")
+            lgr.info(f"  Page {page}: {len(items)} items, {len(usable)} usable, {new_count} new")
 
         self.scrape_data = list(seen_urls.values())
         lgr.info(f"CodingKenya: {len(self.scrape_data)} jobs")
