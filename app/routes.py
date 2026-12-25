@@ -26,6 +26,7 @@ from .application_method import (
     resolve_application_method,
 )
 from .db import get_db, get_generated_document
+from .direct_links import is_search_results_url
 from .profile import profile_complete_required, profile_is_complete
 from .saved_searches import (
     SavedSearchValidationError,
@@ -253,7 +254,8 @@ def jobs():
             ),
             "application_method_evidence": evidence,
             "application_method_tooltip": application_method_tooltip(
-                evidence, method
+                evidence, method, notes=analysis.get("notes"),
+                fetch_errors=analysis.get("fetch_errors"),
             ),
             "application_method_checked_at": analysis.get("checked_at"),
             "application_method_fresh": bool(analysis.get("fresh")),
@@ -447,9 +449,15 @@ def job_detail():
     analysis = resolve_application_method(raw_job, row)
     evidence = analysis.get("evidence") or []
     method = analysis.get("method") or "unknown"
+    posting_url = raw_job["direct_url"] or raw_job["url"]
+    can_open_posting = bool(
+        posting_url.startswith(("http://", "https://"))
+        and not is_search_results_url(posting_url)
+    )
     job = dict(raw_job)
     job.update({
-        "direct_url": raw_job["direct_url"] or raw_job["url"],
+        "direct_url": posting_url,
+        "can_open_posting": can_open_posting,
         "job_level": "",
         "job_type": "",
         "application_method": method,
@@ -459,7 +467,8 @@ def job_detail():
         ),
         "application_method_evidence": evidence,
         "application_method_tooltip": application_method_tooltip(
-            evidence, method
+            evidence, method, notes=analysis.get("notes"),
+            fetch_errors=analysis.get("fetch_errors"),
         ),
         "application_method_checked_at": analysis.get("checked_at"),
         "application_method_fresh": bool(analysis.get("fresh")),
@@ -472,6 +481,7 @@ def job_detail():
         user=user,
         existing=_existing_payload(doc),
         candidate=CANDIDATE_PROFILE,
+        can_open_posting=can_open_posting,
     )
 
 

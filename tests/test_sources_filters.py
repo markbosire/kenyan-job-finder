@@ -339,3 +339,17 @@ def test_saved_searches_support_application_method_filter(app, db_path):
         assert resp.status_code == 200
         assert resp.get_json()["search"]["label"] == label
     assert a.post("/api/saved-searches", json={"method": "bogus"}).status_code == 400
+
+def test_job_detail_hides_unresolved_search_engine_posting_link(client, db_path):
+    from app.direct_links import is_search_results_url
+    register(client)
+    url = "https://www.google.com/search?q=Dev+Acme&ibp=htl;jobs&docid=abc"
+    insert_job(db_path, url, "Senior Backend Engineer", source="GoogleJobs",
+               description="Build APIs.")
+    from urllib.parse import quote
+    html = client.get("/job?url=" + quote(url, safe="")).get_data(as_text=True)
+    assert 'id="go-to-posting"' not in html
+    assert 'id="posting-unavailable"' in html
+    assert "Posting link unavailable" in html
+    assert is_search_results_url(url) is True
+    assert is_search_results_url("https://example.com/jobs/1") is False

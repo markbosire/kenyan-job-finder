@@ -17,6 +17,7 @@ Usage:
     python maintenance.py --dedupe [--repost-window-days 21] [--dry-run]
     python maintenance.py --resolve-links [--force-links] [--dry-run]
     python maintenance.py --detect-methods [--force-methods] [--dry-run]
+    python maintenance.py --sync-myjobmag [--keywords "..."] [--days 30]
     python maintenance.py --all --days 30
 """
 from __future__ import annotations
@@ -929,6 +930,35 @@ def verify_database(db_path, days_limit=0, prune_stale=False,
         conn.close()
 
 
+def sync_myjobmag_database(db_path, keywords=DEFAULT_KEYWORDS, days_limit=30,
+                           max_pages=2, verify_details=True, dry_run=False,
+                           log=None):
+    """Search MyJobMag lightly and upsert the active results into the DB."""
+    log = log or lgr
+    from run import store_in_sqlite
+    from scrapers.myjobmag import MyJobMag
+    from relevance import filter_relevant_jobs
+
+    scraper = MyJobMag({
+        "keywords": keywords,
+        "days_limit": days_limit,
+        "myjobmag_max_pages": max_pages,
+        "myjobmag_verify_details": verify_details,
+    })
+    jobs = scraper.scrape()
+    jobs, relevance = filter_relevant_jobs(jobs, keywords, log=log)
+    stats = {
+        "scraped": len(jobs),
+        "keywords": str(keywords),
+        "days": int(days_limit),
+        "relevance": relevance,
+        "dry_run": bool(dry_run),
+    }
+    if not dry_run and jobs:
+        store_in_sqlite(jobs, db_path)
+    return stats
+
+
 def main():
     parser = argparse.ArgumentParser(description="Job pool maintenance")
     parser.add_argument("--db", default="./data/jobs.db")
@@ -956,6 +986,12 @@ def main():
                         help="Limit --detect-methods to N jobs")
     parser.add_argument("--method-workers", type=int, default=DEFAULT_WORKERS,
                         help="Workers for --detect-methods")
+    parser.add_argument("--sync-myjobmag", action="store_true",
+                        help="Search MyJobMag lightly and upsert matching jobs")
+    parser.add_argument("--myjobmag-max-pages", type=int, default=2,
+                        help="Max MyJobMag search result pages per keyword")
+    parser.add_argument("--skip-myjobmag-details", action="store_true",
+                        help="Skip MyJobMag detail-page expiry verification")
     parser.add_argument("--prune-irrelevant", action="store_true",
                         help="Delete jobs whose titles do not match --keywords")
     parser.add_argument("--keywords", default=DEFAULT_KEYWORDS,
@@ -983,7 +1019,9 @@ def main():
     do_dedupe = args.dedupe or args.all
     do_links = args.resolve_links or args.all
     do_methods = args.detect_methods or args.all
-    if not (do_verify or do_dedupe or do_prune or do_links or do_methods):
+    do_myjobmag = args.sync_myjobmag
+    if not (do_verify or do_dedupe or do_prune or do_links or do_methods
+            or do_myjobmag):
         parser.print_help()
         return
 
@@ -1020,6 +1058,14 @@ def main():
             max_workers=args.method_workers, log=lgr,
         )
         print("Application methods:", json.dumps(stats, sort_keys=True))
+    if do_myjobmag:
+        stats = sync_myjobmag_database(
+            args.db, keywords=args.keywords, days_limit=args.days,
+            max_pages=args.myjobmag_max_pages,
+            verify_details=not args.skip_myjobmag_details,
+            dry_run=args.dry_run, log=lgr,
+        )
+        print("MyJobMag sync:", json.dumps(stats, sort_keys=True))
 
 
 if __name__ == "__main__":

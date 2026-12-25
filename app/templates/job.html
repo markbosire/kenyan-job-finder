@@ -70,6 +70,7 @@
   .detail-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:16px;}
   .detect-note{display:flex;align-items:flex-start;gap:7px;margin-top:12px;font-family:'PT Mono',monospace;font-size:10.5px;line-height:1.55;color:var(--ink-soft);max-width:860px;overflow-wrap:anywhere;}
   .detect-note .ic{color:var(--icon);margin-top:3px;}
+  .posting-unavailable{display:inline-flex;align-items:center;gap:7px;min-height:36px;font-family:'PT Mono',monospace;font-size:10.5px;letter-spacing:0.02em;color:var(--ink-soft);border:1px dashed var(--line-strong);border-radius:5px;padding:7px 14px;white-space:nowrap;}
   .detail-link{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.02em;padding:7px 14px;border-radius:5px;background:var(--green-soft);color:var(--green);border:1px solid var(--green);cursor:pointer;white-space:nowrap;transition:background 0.15s,color 0.15s;}
   .detail-link:hover:not(:disabled){background:var(--green);color:#fff;}
   .detail-link:focus-visible{outline:2px solid var(--green);outline-offset:2px;}
@@ -160,6 +161,7 @@
 {% set job_url = (job.url or '') if job else '' %}
 {% set direct_url = ((job.direct_url or job_url) if job else '') %}
 {% set is_http = direct_url.startswith('http://') or direct_url.startswith('https://') %}
+{% set posting_openable = is_http and (can_open_posting if can_open_posting is defined else True) %}
 {% set direct_host = direct_url.split('//', 1)[-1].split('/', 1)[0].replace('www.', '', 1) if is_http else '' %}
 {% set dest_prefix = 'Direct' if job and job.direct_url and job.direct_url != job_url else 'Source' %}
 {% set dest_label = (dest_prefix ~ (' · ' ~ direct_host if direct_host else '')) if is_http else '' %}
@@ -221,8 +223,10 @@
       </div>
       <div class="detail-actions">
         <button type="button" id="hero-generate-btn" class="detail-link" aria-controls="ai-application-kit"><svg class="ic" aria-hidden="true"><use href="#i-sparkles"/></svg><span id="hero-generate-label">Generate CV</span></button>
-        {% if is_http %}
+        {% if posting_openable %}
         <a class="open-link" id="go-to-posting" href="{{ direct_url }}" target="_blank" rel="noopener noreferrer" data-dest="{{ dest_label }}" aria-label="Go to posting: {{ dest_label }} (opens in a new tab)"><svg class="ic" aria-hidden="true"><use href="#i-external"/></svg>Go to posting</a>
+        {% elif is_http %}
+        <span class="posting-unavailable" id="posting-unavailable"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg>Posting link unavailable</span>
         {% endif %}
       </div>
       {% if job and job.application_method %}

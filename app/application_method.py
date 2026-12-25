@@ -22,6 +22,8 @@ import html as html_lib
 import json
 import logging
 import re
+import threading
+import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
@@ -73,6 +75,7 @@ REQUEST_HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
 }
 
+DETECTOR_VERSION = "2026-12-25.3"
 DEFAULT_TIMEOUT = 10
 DEFAULT_WORKERS = 6
 REFRESH_DAYS = 14
@@ -206,13 +209,16 @@ _HEADING_RE = re.compile(
     re.I,
 )
 _EXPIRED_RE = re.compile(
-    r"\b(?:this\s+(?:job|listing|vacancy|position)\s+(?:has\s+expired|"
-    r"is\s+no\s+longer\s+available)|(?:job|listing|vacancy)\s+has\s+expired|"
-    r"this\s+listing\s+has\s+expired|no\s+longer\s+accepts?\s+applications|"
-    r"applications?\s+(?:are|is)\s+closed|position\s+has\s+been\s+filled|"
-    r"vacancy\s+has\s+closed|job\s+is\s+closed|"
-    r"applications?\s+deadline\s+(?:has\s+)?expired|deadline\s+has\s+expired|"
-    r"applications?\s+(?:have|has)\s+closed)\b",
+    r"(?:\bthis\s+(?:job|listing|vacancy|position)\b[^.]{0,80}\b"
+    r"(?:has\s+expired|is\s+no\s+longer\s+available)\b|"
+    r"\b(?:job|listing|vacancy)\b[^.]{0,80}\bhas\s+expired\b|"
+    r"\bno\s+longer\s+accepts?\s+applications\b|"
+    r"\bapplications?\s+(?:are|is)\s+closed\b|"
+    r"\bposition\s+has\s+been\s+filled\b|\bvacancy\s+has\s+closed\b|"
+    r"\bjob\s+is\s+closed\b|"
+    r"\bapplications?\s+deadline\s+(?:has\s+)?expired\b|"
+    r"\bdeadline\s+has\s+expired\b|"
+    r"\bapplications?\s+(?:have|has)\s+closed\b)",
     re.I,
 )
 _NONAPPLICATION_NOTICE_RE = re.compile(
@@ -1664,6 +1670,65 @@ def _is_likely_apply_target(url, base_page):
     ))
 
 
+_PLATFORM_APPLY_MARKER_RE = re.compile(
+    r"(?:data-tracking-control-name|data-impression-id|data-modal|class)"
+    r"\s*=\s*[\"']([^\"']+)[\"']",
+    re.I,
+)
+
+
+def _platform_apply_control_evidence(raw_html, page_url):
+    """Detect platform-native apply controls from original DOM markers.
+
+    LinkedIn's guest job cards expose the real apply mechanism via tracking /
+    impression markers (onsite Easy Apply vs offsite apply modal). Those modal
+    wrappers are otherwise stripped as boilerplate, so inspect the raw HTML
+    markers before DOM cleanup. This is mechanism-based, not source-name based.
+    """
+    markers = []
+    for match in _PLATFORM_APPLY_MARKER_RE.finditer(raw_html or ""):
+        value = html_lib.unescape(match.group(1) or "").strip()
+        if value:
+            markers.append(value)
+    onsite_control = ""
+    offsite_control = ""
+    for value in markers:
+        lower = value.lower()
+        if "apply-link-onsite" in lower and not onsite_control:
+            onsite_control = value
+        elif ("apply-link-offsite" in lower
+              and "modal_dismiss" not in lower
+              and "join_link" not in lower
+              and not offsite_control):
+            offsite_control = value
+    if not onsite_control and not offsite_control:
+        return []
+    host = _hostname(page_url)
+    platform = "linkedin" if _host_matches(host, "linkedin.com") else "platform"
+    label = "LinkedIn" if platform == "linkedin" else "Platform"
+    if onsite_control:
+        return [{
+            "channel": APPLICATION_METHOD_FORM,
+            "kind": "page_platform_onsite_apply",
+            "source": "page",
+            "weight": 0.58,
+            "detail": (f"{label} onsite apply control ({onsite_control}); "
+                       f"application happens through the {label} form"),
+            "platform": platform,
+            "onsite": True,
+        }]
+    return [{
+        "channel": APPLICATION_METHOD_FORM,
+        "kind": "page_platform_offsite_apply",
+        "source": "page",
+        "weight": 0.46,
+        "detail": (f"{label} apply control ({offsite_control}); "
+                   f"online application (destination behind sign-in)"),
+        "platform": platform,
+        "onsite": False,
+    }]
+
+
 def analyze_html(html, page_url):
     """Analyze a public posting/application page for method evidence."""
     if not html or not str(html).strip():
@@ -1696,6 +1761,10 @@ def analyze_html(html, page_url):
         }
     evidence = []
     candidates = []
+
+    # 0. Platform-native apply markers (before modal wrappers are pruned).
+    marker_evidence = _platform_apply_control_evidence(raw, page_url)
+    evidence.extend(marker_evidence)
 
     # 1. JSON-LD JobPosting structured data (original HTML/scripts).
     ld_ev, ld_cand = _jsonld_evidence(soup, page_url)
@@ -2008,6 +2077,22 @@ def _new_session():
     return session
 
 
+_HOST_THROTTLE_LOCK = threading.Lock()
+_HOST_LAST_FETCH = {}
+
+
+def _throttle_linkedin(url, min_interval=0.8):
+    host = _hostname(url)
+    if not _host_matches(host, "linkedin.com"):
+        return
+    with _HOST_THROTTLE_LOCK:
+        now = time.monotonic()
+        wait = _HOST_LAST_FETCH.get(host, 0.0) + min_interval - now
+        if wait > 0:
+            time.sleep(wait)
+        _HOST_LAST_FETCH[host] = time.monotonic()
+
+
 def fetch_page(url, timeout=DEFAULT_TIMEOUT, session=None):
     """Fetch one public HTML page, returning a dict (never raises)."""
     safe = _safe_http_url(url)
@@ -2021,12 +2106,32 @@ def fetch_page(url, timeout=DEFAULT_TIMEOUT, session=None):
     if own:
         session = _new_session()
     fetch_url = _fetch_target(safe)
+    is_linkedin = _host_matches(_hostname(safe), "linkedin.com")
     try:
+        _throttle_linkedin(fetch_url)
         resp = session.get(
             fetch_url, timeout=(4.5, float(timeout)),
             allow_redirects=True, headers=REQUEST_HEADERS,
         )
         status = int(resp.status_code)
+        if is_linkedin and status == 429:
+            time.sleep(1.5)
+            _throttle_linkedin(fetch_url)
+            resp = session.get(
+                fetch_url, timeout=(4.5, float(timeout)),
+                allow_redirects=True, headers=REQUEST_HEADERS,
+            )
+            status = int(resp.status_code)
+            if status == 429 and fetch_url != safe:
+                # Guest API throttled — try the public job page once.
+                _throttle_linkedin(safe)
+                fallback_resp = session.get(
+                    safe, timeout=(4.5, float(timeout)),
+                    allow_redirects=True, headers=REQUEST_HEADERS,
+                )
+                if int(fallback_resp.status_code) == 200:
+                    resp = fallback_resp
+                    status = 200
         final_url = resp.url or fetch_url
         if status in (401, 403, 407, 429, 451, 999):
             return {"error": f"http_{status}", "url": safe, "html": "",
@@ -2056,6 +2161,7 @@ def fetch_page(url, timeout=DEFAULT_TIMEOUT, session=None):
 def job_fingerprint(job):
     """Stable fingerprint of the inputs that affect method detection."""
     parts = [
+        DETECTOR_VERSION,
         str(job.get("title") or ""),
         str(job.get("description") or ""),
         str(job.get("url") or ""),
@@ -2306,7 +2412,8 @@ def application_method_label(method):
     )
 
 
-def application_method_tooltip(evidence, method=None):
+def application_method_tooltip(evidence, method=None, notes=None,
+                               fetch_errors=None):
     """One-line human-readable reason shown as a hover/help note."""
     items = [ev for ev in (evidence or []) if isinstance(ev, dict)]
     if method in (APPLICATION_METHOD_EMAIL, APPLICATION_METHOD_FORM,
@@ -2316,6 +2423,16 @@ def application_method_tooltip(evidence, method=None):
             items = preferred
     if not items:
         if method == APPLICATION_METHOD_UNKNOWN:
+            trouble = " ".join(
+                [str(x) for x in (fetch_errors or [])]
+                + [str(x) for x in (notes or [])]
+            ).lower()
+            if re.search(r"expired|no longer available", trouble):
+                return "Posting appears expired or unavailable"
+            if re.search(r"http_(?:401|403|429|451|999)|challenge|blocked|"
+                         r"rate.?limit|timeout", trouble):
+                return ("Posting page unavailable (blocked/rate-limited); "
+                        "method not determined")
             return "No application method found in posting or links"
         return ""
     items = sorted(items, key=lambda ev: -float(ev.get("weight") or 0))
@@ -2350,6 +2467,12 @@ def application_method_tooltip(evidence, method=None):
             return "Send-CV instruction in the description"
         if kind == "page_application_form":
             return "Application form on the posting"
+        if kind == "page_platform_onsite_apply":
+            label = "LinkedIn" if ev.get("platform") == "linkedin" else "Platform"
+            return f"{label} onsite apply (online form)"
+        if kind == "page_platform_offsite_apply":
+            label = "LinkedIn" if ev.get("platform") == "linkedin" else "Platform"
+            return f"{label} apply (online form; destination behind sign-in)"
         if kind in ("page_apply_link", "page_apply_control"):
             return "Apply button/link on the posting"
         if kind in ("page_form_instruction", "description_form_instruction",

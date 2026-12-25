@@ -20,7 +20,9 @@ import ipaddress
 import json
 import logging
 import re
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from difflib import SequenceMatcher
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, unquote, urljoin, urlparse
 
@@ -113,8 +115,8 @@ _NON_DIRECT_TEXT_RE = re.compile(
 )
 _APPLY_ATTR_RE = re.compile(r"(?:apply|postul|candidat|external|original|direct)", re.I)
 _REDIRECT_PATH_RE = re.compile(
-    r"/(?:redirect|redir|out|go|click|external|link|url|apply|visitor|"
-    r"job/redirect|jobs/redirect|away)(?:/|$)",
+    r"/(?:redirect|redir|out|go|click|external|link|url|apply|apply-now|"
+    r"visitor|job/redirect|jobs/redirect|away)(?:/|$)",
     re.I,
 )
 _EMBEDDED_URL_KEYS = (
@@ -184,6 +186,31 @@ def clean_url(raw, base_url=None):
     # Keep URL intact but drop fragments.
     fragmentless = parsed._replace(fragment="")
     return fragmentless.geturl()
+
+
+_SEARCH_ENGINE_HOSTS = ("google.com", "bing.com", "duckduckgo.com",
+                         "search.yahoo.com")
+
+
+def is_search_results_url(url):
+    """True for search-engine result/interstitial URLs (not posting pages)."""
+    if not url:
+        return False
+    try:
+        parsed = urlparse(str(url))
+        host = (parsed.hostname or "").lower()
+        path = (parsed.path or "").lower()
+        query = (parsed.query or "").lower()
+    except ValueError:
+        return False
+    if not host:
+        return False
+    if any(_host_matches(host, suffix) for suffix in _SEARCH_ENGINE_HOSTS):
+        return (path.startswith("/search") or path.startswith("/url")
+                or "ibp=htl" in query or "ibp=htl" in str(url).lower())
+    if host.startswith("google."):
+        return path.startswith("/search") or "ibp=htl" in query
+    return False
 
 
 def _is_blocked_host(url):
@@ -686,14 +713,37 @@ def resolve_job_link(job_url, source="", timeout=DEFAULT_TIMEOUT, session=None,
         html = resp.text or ""
         candidates = extract_direct_candidates(html, final_url)
         direct = _cross_host_candidate(candidates, {final_host})
-        if direct:
-            reason = next((c["reason"] for c in candidates if c["url"] == direct), "page_link")
-            direct = strip_tracking_params(direct)
+        reason = "page_link"
+        same_host_redirect = None
+        if not direct:
+            # Same-host redirect/apply-now links (e.g. MyJobMag /apply-now/<id>)
+            # are followed only to discover their external redirect target.
+            for cand in candidates:
+                cand_url = cand.get("url") or ""
+                if cand_url == final_url:
+                    continue
+                if _hostname(cand_url) != final_host:
+                    continue
+                path = (urlparse(cand_url).path or "").lower()
+                if _REDIRECT_PATH_RE.search(path) or re.search(
+                        r"/(?:apply-now)(?:/|$)", path):
+                    same_host_redirect = cand_url
+                    reason = cand.get("reason") or "redirect_route"
+                    break
+        if direct or same_host_redirect:
+            chosen = direct or same_host_redirect
+            if direct:
+                reason = next((c["reason"] for c in candidates if c["url"] == direct), "page_link")
+            chosen = strip_tracking_params(chosen)
             if follow_candidate:
-                direct = _follow_candidate(session, direct, final_host, timeout,
-                                           max_hops=max_hops)
-            return {"direct_url": direct, "status": STATUS_RESOLVED,
-                    "final_url": final_url, "reason": reason}
+                followed = _follow_candidate(session, chosen, final_host, timeout,
+                                             max_hops=max_hops)
+                if followed and (_hostname(followed) != final_host
+                                 or not same_host_redirect):
+                    chosen = followed
+            if _hostname(chosen) != final_host or not same_host_redirect:
+                return {"direct_url": chosen, "status": STATUS_RESOLVED,
+                        "final_url": final_url, "reason": reason}
 
         return {"direct_url": "", "status": STATUS_DIRECT,
                 "final_url": final_url, "reason": "no_external_apply_link"}
@@ -713,6 +763,141 @@ def _match_key(title, company):
     return (t, c) if t and c else None
 
 
+_COMPANY_STOP_TOKENS = {
+    "ltd", "limited", "llc", "inc", "incorporated", "plc", "group",
+    "holdings", "company", "co", "corp", "corporation", "international",
+    "global", "africa", "kenya", "nairobi", "services", "solutions",
+    "technologies", "technology", "tech", "systems", "software", "consulting",
+    "consultants", "recruitment", "agency", "staffing", "management",
+    "capital", "finance", "financial", "bank", "insurance", "microfinance",
+    "foundation", "trust", "initiative", "programme", "program", "project",
+    "partners", "associates", "make", "it", "possible", "the", "and", "of",
+    "for", "on", "in", "at", "to",
+}
+
+
+def _norm_loose(value):
+    text = html_lib.unescape(str(value or "")).lower()
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    text = re.sub(r"[^a-z0-9]+", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _company_core_tokens(value):
+    tokens = [t for t in _norm_loose(value).split()
+              if len(t) > 1 and t not in _COMPANY_STOP_TOKENS]
+    if not tokens:
+        tokens = [t for t in _norm_loose(value).split() if len(t) > 1]
+    return set(tokens)
+
+
+def _companies_compatible(left, right):
+    if not left or not right:
+        return False
+    if _norm_loose(left) == _norm_loose(right):
+        return True
+    l_tokens = _company_core_tokens(left)
+    r_tokens = _company_core_tokens(right)
+    if not l_tokens or not r_tokens:
+        return False
+    shared = l_tokens & r_tokens
+    if not shared:
+        return False
+    if l_tokens <= r_tokens or r_tokens <= l_tokens:
+        return True
+    # Distinctive shared brand token (e.g. Palladium International vs
+    # Palladium: Make It Possible).
+    return any(len(token) >= 4 for token in shared)
+
+
+def _title_similarity(left, right):
+    l_norm, r_norm = _norm_loose(left), _norm_loose(right)
+    if not l_norm or not r_norm:
+        return 0.0
+    if l_norm == r_norm:
+        return 1.0
+    ratio = SequenceMatcher(None, l_norm, r_norm).ratio()
+    l_tokens, r_tokens = set(l_norm.split()), set(r_norm.split())
+    shorter = l_tokens if len(l_tokens) <= len(r_tokens) else r_tokens
+    if len(shorter) >= 2 and (l_tokens <= r_tokens or r_tokens <= l_tokens):
+        ratio = max(ratio, 0.93)
+    return ratio
+
+
+def _via_source(location):
+    match = re.search(r"(?:•|\b)\s*via\s+([^•]+?)\s*$",
+                      str(location or ""), re.I)
+    return re.sub(r"\s+", " ", match.group(1)).strip() if match else ""
+
+
+def _description_apply_urls(description):
+    text = html_lib.unescape(str(description or ""))
+    if not text:
+        return []
+    out = []
+    for match in re.finditer(r"https?://[^\s<>\"')]+", text, re.I):
+        raw = re.sub(r"[.,;:!?)\]]+$", "", match.group(0))
+        safe = clean_url(raw)
+        if not safe or _is_blocked_host(safe) or _is_login_url(safe):
+            continue
+        if is_search_results_url(safe):
+            continue
+        ctx = text[max(0, match.start() - 140):min(len(text), match.end() + 140)]
+        if re.search(r"\b(?:privacy|policy|terms|unsubscribe|fraud|"
+                     r"accommodation|equal\s+opportunity|cookie)\b",
+                     ctx, re.I):
+            continue
+        path = (urlparse(safe).path or "").lower()
+        apply_path = bool(re.search(
+            r"/(?:apply|application|careers?|jobs?|vacanc|positions?|"
+            r"requisitions?)", path
+        ))
+        apply_context = bool(re.search(
+            r"\b(?:apply|application|submit|send|careers?|vacanc|job)\b",
+            ctx, re.I
+        ))
+        direct_cta = bool(re.search(
+            r"\b(?:apply\s+(?:here|now|via|at|on|online)|"
+            r"application\s+link|apply\s+link)\b", ctx, re.I
+        ))
+        if apply_context and (apply_path or direct_cta) and safe not in out:
+            out.append(safe)
+    return out
+
+
+def _best_fuzzy_cross_match(item, cross_rows):
+    best_url = ""
+    best_score = 0.0
+    for row in cross_rows:
+        candidate_url = row.get("target") or ""
+        if not candidate_url or candidate_url == item.get("url"):
+            continue
+        if not _companies_compatible(item.get("company"), row.get("company")):
+            continue
+        score = _title_similarity(item.get("title"), row.get("title"))
+        if score < 0.80:
+            continue
+        # Slight preference for rows that already resolved to an ATS target.
+        if row.get("is_direct"):
+            score += 0.02
+        if score > best_score:
+            best_score = score
+            best_url = candidate_url
+            if best_score >= 1.02:
+                break
+    return best_url if best_score >= 0.80 else ""
+
+
+def lookup_myjobmag_job(title, company=""):
+    """Live lightweight MyJobMag search used for GoogleJobs via-MyJobMag rows."""
+    try:
+        from myjobmag_client import find_myjobmag_job
+        return find_myjobmag_job(title, company=company)
+    except Exception:
+        return None
+
+
 def _empty_source_bucket():
     return {
         "checked": 0, "resolved": 0, "direct": 0, "login_required": 0,
@@ -729,21 +914,24 @@ def resolve_database_links(db_path, force=False, dry_run=False,
     Public pages are fetched with no user credentials; results are cached in
     ``jobs.direct_url*`` columns. Fresh cached rows are skipped unless
     ``force`` is set. Google Jobs search URLs (which need JS/unblocked egress)
-    are matched against other sources by normalized title+company instead of
-    being fetched, and remain ``unresolved`` (falling back to the stored URL)
-    when no match exists. Returns stats including a per-source breakdown.
+    are matched against other sources by exact or fuzzy normalized
+    title/company, live MyJobMag lookup for ``via MyJobMag`` rows, and
+    contextual apply URLs from the description. Unresolved Google search rows
+    are retried until a match is found. Returns stats including a per-source
+    breakdown.
     """
     log = log or lgr
     conn = get_db(db_path)
     try:
         init_db_conn(conn)
         all_rows = conn.execute(
-            "SELECT url, title, company, source, direct_url, direct_url_status, "
-            "direct_url_resolved_at FROM jobs"
+            "SELECT url, title, company, location, description, source, "
+            "direct_url, direct_url_status, direct_url_resolved_at FROM jobs"
         ).fetchall()
         if source:
             wanted = source.strip().lower()
-            rows = [r for r in all_rows if (r["source"] or "").strip().lower() == wanted]
+            rows = [r for r in all_rows
+                    if (r["source"] or "").strip().lower() == wanted]
         else:
             rows = all_rows
 
@@ -762,19 +950,34 @@ def resolve_database_links(db_path, force=False, dry_run=False,
             url = row["url"] or ""
             if not url.startswith(("http://", "https://")):
                 continue
-            if not force and row["direct_url_resolved_at"]:
-                resolved_at = str(row["direct_url_resolved_at"])
-                status = row["direct_url_status"] or ""
-                cutoff = cutoff_short if status in (STATUS_ERROR, STATUS_BLOCKED) else cutoff_normal
-                if resolved_at >= cutoff:
-                    skipped += 1
-                    continue
             src = row["source"] or ""
             host = _hostname(url)
             is_search = (src.strip().lower() == "googlejobs"
                          or _host_matches(host, "google.com")
                          or host.startswith("google."))
-            todo.append((url, src, row["title"] or "", row["company"] or "", is_search))
+            if not force and row["direct_url_resolved_at"]:
+                resolved_at = str(row["direct_url_resolved_at"])
+                status = row["direct_url_status"] or ""
+                # Keep retrying unresolved Google search rows so newly
+                # scraped MyJobMag/source jobs can be matched in the same run.
+                if is_search and status == STATUS_UNRESOLVED:
+                    pass
+                else:
+                    cutoff = (cutoff_short
+                              if status in (STATUS_ERROR, STATUS_BLOCKED)
+                              else cutoff_normal)
+                    if resolved_at >= cutoff:
+                        skipped += 1
+                        continue
+            todo.append({
+                "url": url,
+                "source": src,
+                "title": row["title"] or "",
+                "company": row["company"] or "",
+                "location": row["location"] or "",
+                "description": row["description"] or "",
+                "is_search": is_search,
+            })
             if limit and len(todo) >= int(limit):
                 break
 
@@ -788,6 +991,9 @@ def resolve_database_links(db_path, force=False, dry_run=False,
             "unresolved": 0,
             "error": 0,
             "cross_source_matches": 0,
+            "fuzzy_matches": 0,
+            "myjobmag_matches": 0,
+            "description_url_matches": 0,
             "dry_run": bool(dry_run),
             "by_source": {},
         }
@@ -795,23 +1001,36 @@ def resolve_database_links(db_path, force=False, dry_run=False,
             log.info("Direct links: nothing to resolve (%d cached skipped)", skipped)
             return stats
 
-        # Cross-source index (normalized title + company) used for search-page
-        # rows and refreshed after regular pages resolve in this batch.
+        # Cross-source index (normalized title + company) + structured rows
+        # for fuzzy matching, built from non-Google postings.
         cross_index = {}
+        cross_rows_by_url = {}
 
-        def add_to_cross_index(url, title, company, direct_url):
-            key = _match_key(title, company)
-            if not key or not url:
+        def add_to_cross_index(url, title, company, direct_url,
+                               location="", description="", source=""):
+            if not url:
                 return
             direct = (direct_url or "").strip()
             candidate = direct if direct.startswith(("http://", "https://")) else url
             if not candidate.startswith(("http://", "https://")):
                 return
-            existing = cross_index.get(key)
-            if existing is None:
-                cross_index[key] = (candidate, bool(direct))
-            elif direct and not existing[1]:
-                cross_index[key] = (candidate, True)
+            key = _match_key(title, company)
+            if key:
+                existing = cross_index.get(key)
+                if existing is None:
+                    cross_index[key] = (candidate, bool(direct))
+                elif direct and not existing[1]:
+                    cross_index[key] = (candidate, True)
+            cross_rows_by_url[url] = {
+                "url": url,
+                "title": title or "",
+                "company": company or "",
+                "location": location or "",
+                "description": description or "",
+                "target": candidate,
+                "is_direct": bool(direct),
+                "source": source or "",
+            }
 
         for r in all_rows:
             r_url = r["url"] or ""
@@ -820,17 +1039,22 @@ def resolve_database_links(db_path, force=False, dry_run=False,
                 continue
             if src_lower == "googlejobs" or _host_matches(_hostname(r_url), "google.com"):
                 continue
-            add_to_cross_index(r_url, r["title"], r["company"], r["direct_url"])
+            add_to_cross_index(
+                r_url, r["title"], r["company"], r["direct_url"],
+                location=r["location"], description=r["description"],
+                source=r["source"],
+            )
 
-        http_todo = [item for item in todo if not item[4]]
-        search_todo = [item for item in todo if item[4]]
+        http_todo = [item for item in todo if not item["is_search"]]
+        search_todo = [item for item in todo if item["is_search"]]
         results = {}
 
         def work(item):
-            url, src, _title, _company, _is_search = item
+            url, src = item["url"], item["source"]
             with _new_session() as session:
-                return url, src, resolve_job_link(url, source=src, timeout=timeout,
-                                                  session=session)
+                return url, src, resolve_job_link(
+                    url, source=src, timeout=timeout, session=session
+                )
 
         if http_todo:
             log.info("Direct links: resolving %d public job pages (%d cached, %d search URLs)...",
@@ -845,18 +1069,24 @@ def resolve_database_links(db_path, force=False, dry_run=False,
                         continue
                     results[url] = (src, result)
 
-        by_url = {item[0]: item for item in todo}
-        # Make freshly resolved direct links available to search-URL matches.
+        by_url = {item["url"]: item for item in todo}
+        # Make freshly resolved links available to search-URL matches.
         for url, (_src, result) in results.items():
             item = by_url.get(url)
             if not item:
                 continue
-            _, _, title, company, _ = item
-            direct = (result.get("direct_url") or "").strip()                 if result.get("status") == STATUS_RESOLVED else ""
-            add_to_cross_index(url, title, company, direct)
+            direct = (result.get("direct_url") or "").strip() \
+                if result.get("status") == STATUS_RESOLVED else ""
+            add_to_cross_index(
+                url, item["title"], item["company"], direct,
+                location=item["location"], description=item["description"],
+                source=item["source"],
+            )
 
         for item in search_todo:
-            url, src, title, company, _ = item
+            url, src = item["url"], item["source"]
+            title = item["title"]
+            company = item["company"]
             key = _match_key(title, company)
             hit = cross_index.get(key) if key else None
             if hit and hit[0] != url:
@@ -864,11 +1094,55 @@ def resolve_database_links(db_path, force=False, dry_run=False,
                     "direct_url": hit[0], "status": STATUS_RESOLVED,
                     "final_url": url, "reason": "cross_source_match",
                 })
-            else:
-                results[url] = (src, {
-                    "direct_url": "", "status": STATUS_UNRESOLVED,
-                    "final_url": url, "reason": "google_search_page",
-                })
+                continue
+            resolved = None
+            via = _via_source(item["location"])
+            if via.lower() == "myjobmag":
+                match = lookup_myjobmag_job(title, company)
+                if match and match.get("url") and match["url"] != url:
+                    target = match["url"]
+                    # MyJobMag detail pages link to the employer ATS through
+                    # /apply-now/<id>; follow it to the direct destination.
+                    try:
+                        sub = resolve_job_link(
+                            target, source="MyJobMag", timeout=timeout
+                        )
+                        if (sub.get("status") == STATUS_RESOLVED
+                                and sub.get("direct_url")):
+                            target = sub["direct_url"]
+                    except Exception:
+                        pass
+                    resolved = {
+                        "direct_url": target,
+                        "status": STATUS_RESOLVED,
+                        "final_url": url,
+                        "reason": "myjobmag_lookup",
+                    }
+            if resolved is None:
+                for cand in _description_apply_urls(item["description"]):
+                    if cand != url:
+                        resolved = {
+                            "direct_url": cand,
+                            "status": STATUS_RESOLVED,
+                            "final_url": url,
+                            "reason": "description_apply_url",
+                        }
+                        break
+            if resolved is None:
+                fuzzy_url = _best_fuzzy_cross_match(
+                    item, list(cross_rows_by_url.values())
+                )
+                if fuzzy_url and fuzzy_url != url:
+                    resolved = {
+                        "direct_url": fuzzy_url,
+                        "status": STATUS_RESOLVED,
+                        "final_url": url,
+                        "reason": "fuzzy_cross_source_match",
+                    }
+            results[url] = (src, resolved or {
+                "direct_url": "", "status": STATUS_UNRESOLVED,
+                "final_url": url, "reason": "google_search_page",
+            })
 
         for url, (src, result) in results.items():
             stats["checked"] += 1
@@ -877,8 +1151,15 @@ def resolve_database_links(db_path, force=False, dry_run=False,
                               "unresolved", "error"):
                 status = "error"
             stats[status] = stats.get(status, 0) + 1
-            if result.get("reason") == "cross_source_match":
+            reason = result.get("reason") or ""
+            if reason in ("cross_source_match", "fuzzy_cross_source_match"):
                 stats["cross_source_matches"] += 1
+            if reason == "fuzzy_cross_source_match":
+                stats["fuzzy_matches"] += 1
+            elif reason == "myjobmag_lookup":
+                stats["myjobmag_matches"] += 1
+            elif reason == "description_apply_url":
+                stats["description_url_matches"] += 1
             src_key = src or "Unknown"
             bucket = stats["by_source"].setdefault(src_key, _empty_source_bucket())
             bucket["checked"] += 1
@@ -907,10 +1188,13 @@ def resolve_database_links(db_path, force=False, dry_run=False,
             )
         log.info(
             "Direct links done: checked=%d resolved=%d direct=%d login=%d "
-            "blocked=%d unresolved=%d error=%d cross_source=%d%s",
+            "blocked=%d unresolved=%d error=%d cross_source=%d fuzzy=%d "
+            "myjobmag=%d description_url=%d%s",
             stats["checked"], stats["resolved"], stats["direct"],
             stats["login_required"], stats["blocked"], stats["unresolved"],
             stats["error"], stats["cross_source_matches"],
+            stats["fuzzy_matches"], stats["myjobmag_matches"],
+            stats["description_url_matches"],
             " (dry-run)" if dry_run else "",
         )
         return stats

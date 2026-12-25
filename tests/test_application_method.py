@@ -417,3 +417,57 @@ def test_enrich_database_methods_caches_and_refreshes(monkeypatch, tmp_path):
     assert stats4["checked"] == 2
     assert stats4["updated"] == 0
     assert sorted(calls) == ["https://example.com/a", "https://example.com/b"]
+
+def test_platform_apply_markers_onsite_offsite_and_modal_noise():
+    onsite_html = """
+    <html><body><h1>Senior Software Engineer</h1>
+      <button class="apply-button apply-button--default top-card-layout__cta"
+              data-tracking-control-name="public_jobs_apply-link-onsite">Apply</button>
+    </body></html>
+    """
+    onsite = am.analyze_html(onsite_html, "https://www.linkedin.com/jobs/view/123")
+    assert am._decide_method(onsite["evidence"])[0] == "form"
+    assert any(ev["kind"] == "page_platform_onsite_apply"
+               for ev in onsite["evidence"])
+    tip = am.application_method_tooltip(onsite["evidence"], "form")
+    assert "LinkedIn" in tip and "easy apply" in tip.lower() or "onsite apply" in tip.lower()
+
+    offsite_html = """
+    <html><body><h1>Senior Software Engineer</h1>
+      <div class="contextual-sign-in-modal"
+           data-impression-id="public_jobs_apply-link-offsite_contextual-sign-in-modal">
+        <button data-modal="job-details-topcard-apply-modal">Apply</button>
+        <button data-tracking-control-name="public_jobs_apply-link-offsite_contextual-sign-in-modal_modal_dismiss">Dismiss</button>
+      </div>
+    </body></html>
+    """
+    offsite = am.analyze_html(offsite_html, "https://www.linkedin.com/jobs/view/456")
+    assert am._decide_method(offsite["evidence"])[0] == "form"
+    assert any(ev["kind"] == "page_platform_offsite_apply"
+               for ev in offsite["evidence"])
+    tip2 = am.application_method_tooltip(offsite["evidence"], "form")
+    assert "LinkedIn" in tip2
+
+    # Dismiss/join controls alone must not be treated as an apply channel.
+    noise_html = """
+    <html><body>
+      <button data-tracking-control-name="public_jobs_apply-link-offsite_contextual-sign-in-modal_modal_dismiss">Dismiss</button>
+      <a data-tracking-control-name="public_jobs_apply-link-offsite_contextual-sign-in-modal_join_link">Join</a>
+    </body></html>
+    """
+    noise = am.analyze_html(noise_html, "https://www.linkedin.com/jobs/view/789")
+    assert am._decide_method(noise["evidence"])[0] == "unknown"
+
+
+def test_unknown_tooltip_explains_blocked_page():
+    tip = am.application_method_tooltip(
+        [], "unknown", fetch_errors=["https://www.linkedin.com/jobs/view/1:http_429"]
+    )
+    assert "unavailable" in tip.lower()
+    assert "rate" in tip.lower() or "blocked" in tip.lower()
+    plain = am.application_method_tooltip([], "unknown")
+    assert "No application method" in plain
+    expired = am.application_method_tooltip(
+        [], "unknown", notes=["Expired/unavailable page: https://example.com/job"]
+    )
+    assert "expired" in expired.lower()
