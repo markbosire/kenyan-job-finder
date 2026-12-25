@@ -1,0 +1,99 @@
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'master')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Validate deployment secrets
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_USER: ${{ secrets.OCI_USER }}
+          OCI_SSH_KEY: ${{ secrets.OCI_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          for name in OCI_HOST OCI_USER OCI_SSH_KEY; do
+            if [ -z "${!name:-}" ]; then
+              echo "Missing required GitHub secret: $name" >&2
+              exit 1
+            fi
+          done
+
+      - name: Configure SSH
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_PORT: ${{ secrets.OCI_PORT }}
+          OCI_SSH_KEY: ${{ secrets.OCI_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$OCI_SSH_KEY" > "$HOME/.ssh/deploy_key"
+          chmod 600 "$HOME/.ssh/deploy_key"
+          PORT="${OCI_PORT:-22}"
+          ssh-keyscan -p "$PORT" -H "$OCI_HOST" >> "$HOME/.ssh/known_hosts"
+          cat > "$HOME/.ssh/config" <<EOF
+          Host oci-deploy
+            HostName $OCI_HOST
+            User ${{ secrets.OCI_USER }}
+            Port $PORT
+            IdentityFile $HOME/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            ServerAliveInterval 30
+          EOF
+          chmod 600 "$HOME/.ssh/config"
+
+      - name: Deploy application files
+        env:
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/home/opc/wueh' }}
+        run: |
+          set -euo pipefail
+          rsync -az --delete \
+            -e "ssh -F $HOME/.ssh/config" \
+            --exclude '.git/' \
+            --exclude '.github/' \
+            --exclude '.venv/' \
+            --exclude '.pytest_cache/' \
+            --exclude '__pycache__/' \
+            --exclude '*.pyc' \
+            --exclude '.env' \
+            --exclude 'tests/' \
+            --exclude 'context/' \
+            --exclude 'output/' \
+            --exclude 'docs/' \
+            --exclude 'data/jobs.db*' \
+            --exclude 'data/scanned_pages.db*' \
+            --exclude 'data/generated/' \
+            --exclude 'data/*.log' \
+            --exclude 'data/report.html' \
+            ./ "oci-deploy:$DEPLOY_PATH/"
+
+      - name: Run remote deploy
+        env:
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/home/opc/wueh' }}
+        run: |
+          set -euo pipefail
+          ssh -F "$HOME/.ssh/config" oci-deploy "cd '$DEPLOY_PATH' && APP_DIR='$DEPLOY_PATH' bash deploy/remote_deploy.sh"
