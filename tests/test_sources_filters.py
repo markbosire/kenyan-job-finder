@@ -357,19 +357,38 @@ def test_job_detail_hides_unresolved_search_engine_posting_link(client, db_path)
 def test_job_detail_and_api_reflect_expired_posting(client, db_path):
     register(client)
     url = "https://example.com/expired-job"
+    active_url = "https://example.com/active-job"
+    removed_url = "https://example.com/removed-job"
     insert_job(db_path, url, "Senior Backend Engineer",
+               description="Build APIs.")
+    insert_job(db_path, active_url, "Active Backend Engineer",
+               description="Build APIs.")
+    insert_job(db_path, removed_url, "Removed Backend Engineer",
                description="Build APIs.")
     conn = sqlite3.connect(db_path)
     conn.execute(
         "UPDATE jobs SET direct_url=?, direct_url_status='expired' WHERE url=?",
         ("https://example.com/real-posting", url),
     )
+    conn.execute(
+        "UPDATE jobs SET direct_url='', direct_url_status='removed' WHERE url=?",
+        (removed_url,),
+    )
     conn.commit()
     conn.close()
-    jobs = {j["url"]: j for j in client.get("/api/jobs").get_json()}
-    assert jobs[url]["direct_url_status"] == "expired"
-    assert jobs[url]["direct_url_usable"] is False
+    api_jobs = client.get("/api/jobs").get_json()
+    jobs = {j["url"]: j for j in api_jobs}
+    assert url not in jobs
+    assert removed_url not in jobs
+    assert active_url in jobs
+    assert len(api_jobs) == 1
+    sources = client.get("/api/sources").get_json()
+    assert sources["summary"]["total_jobs"] == 1
+    assert sum(s["count"] for s in sources["sources"]) == 1
     detail = client.get("/job?url=" + url).get_data(as_text=True)
     assert "Posting expired" in detail
     assert 'id="go-to-posting"' not in detail
     assert 'id="posting-unavailable"' in detail
+    removed_detail = client.get("/job?url=" + removed_url).get_data(as_text=True)
+    assert "Posting removed" in removed_detail
+    assert 'id="go-to-posting"' not in removed_detail

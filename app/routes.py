@@ -39,6 +39,9 @@ bp = Blueprint("main", __name__)
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_GENERATED_DIR = os.path.join(REPO_ROOT, "data", "generated")
+# Dead postings stay in the DB for history/detail links but are not listed as
+# active jobs or counted on the Sources page.
+HIDDEN_POSTING_STATUSES = ("expired", "removed")
 
 
 def _generated_dir():
@@ -95,6 +98,7 @@ def _sources_payload(db_path, user_id):
                    MAX(NULLIF(date_posted, '')) AS latest,
                    MAX(last_seen) AS run_at
             FROM jobs
+            WHERE COALESCE(NULLIF(direct_url_status, ''), '') NOT IN ('expired', 'removed')
             """
         ).fetchone()
         rows = conn.execute(
@@ -109,6 +113,7 @@ def _sources_payload(db_path, user_id):
             FROM jobs j
             LEFT JOIN job_status s
                    ON s.url = j.url AND s.user_id = ?
+            WHERE COALESCE(j.direct_url_status, '') NOT IN ('expired', 'removed')
             GROUP BY COALESCE(NULLIF(j.source, ''), 'Unknown')
             ORDER BY jobs DESC, source COLLATE NOCASE ASC
             """,
@@ -214,6 +219,7 @@ def jobs():
             FROM jobs j
             LEFT JOIN job_status s
                    ON j.url = s.url AND s.user_id = ?
+            WHERE COALESCE(j.direct_url_status, '') NOT IN ('expired', 'removed')
             ORDER BY j.last_seen DESC, j.date_posted DESC
             """,
             (current_user.id,),
