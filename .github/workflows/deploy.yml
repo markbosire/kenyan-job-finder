@@ -68,7 +68,7 @@ jobs:
 
       - name: Deploy application files
         env:
-          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/home/opc/wueh' }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/wueh' }}
         run: |
           set -euo pipefail
           rsync -az --delete \
@@ -93,7 +93,7 @@ jobs:
 
       - name: Run remote deploy
         env:
-          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/home/opc/wueh' }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/wueh' }}
         run: |
           set -euo pipefail
           ssh -F "$HOME/.ssh/config" oci-deploy "cd '$DEPLOY_PATH' && APP_DIR='$DEPLOY_PATH' bash deploy/remote_deploy.sh"

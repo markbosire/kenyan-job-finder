@@ -11,7 +11,9 @@ if [ ! -f "$APP_DIR/.env" ]; then
 fi
 
 if [ ! -x "$APP_DIR/.venv/bin/python" ]; then
-  python3 -m venv "$APP_DIR/.venv"
+  # Oracle Linux 9 ships python3.9; prefer python3.11/3.12 when available.
+  PYTHON_BIN="${PYTHON_BIN:-$(command -v python3.12 || command -v python3.11 || command -v python3)}"
+  "$PYTHON_BIN" -m venv "$APP_DIR/.venv"
 fi
 
 "$APP_DIR/.venv/bin/python" -m pip install --upgrade pip >/dev/null

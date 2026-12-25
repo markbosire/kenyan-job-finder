@@ -67,7 +67,7 @@ Open http://127.0.0.1:9090 — you will be redirected to sign in/register.
 - **Deploy** (`.github/workflows/deploy.yml`): after a successful CI run on `master` (or manual `workflow_dispatch`), rsyncs the application over SSH to the OCI Always Free server and runs `deploy/remote_deploy.sh`.
 - `deploy/remote_deploy.sh` installs/updates the Python venv, refreshes dependencies from `requirements.txt`, installs/restarts the `deploy/wueh.service` systemd unit (`api.py --host 0.0.0.0 --port 8080`), and verifies `http://127.0.0.1:8080/api/health`.
 - Local secrets/state are never synced: `.env`, `data/jobs.db*`, `data/scanned_pages.db*`, `data/generated/`, logs and `output/` are excluded; the server keeps its own `.env` and database. `.env` must exist in the deploy directory before the first deploy.
-- Required GitHub repository secrets: `OCI_HOST`, `OCI_USER`, `OCI_SSH_KEY` (dedicated deploy private key); optional `OCI_PORT` (default 22). Optional repository variable: `DEPLOY_PATH` (default `/home/opc/wueh`).
+- Required GitHub repository secrets: `OCI_HOST`, `OCI_USER`, `OCI_SSH_KEY` (dedicated deploy private key); optional `OCI_PORT` (default 22). Optional repository variable: `DEPLOY_PATH` (default `/opt/wueh`).
 - Server prerequisites: Oracle Linux/Ubuntu user with passwordless sudo, `rsync`, Python 3.10+ and `python3 -m venv`; the deployed service needs outbound/inbound access for the web app when Cloudflare origin routing is added.
 
 ## Accounts & auth
