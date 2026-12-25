@@ -21,6 +21,12 @@ fi
 
 mkdir -p "$APP_DIR/data/generated"
 
+# SELinux on Oracle Linux: restore file contexts so systemd can read .env and
+# execute the venv (copied files can otherwise retain user_home_t labels).
+if command -v restorecon >/dev/null 2>&1; then
+  sudo restorecon -Rv "$APP_DIR" >/dev/null 2>&1 || true
+fi
+
 # Install/refresh the systemd service. Requires passwordless sudo for opc.
 SERVICE_PATH="/etc/systemd/system/wueh.service"
 if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
