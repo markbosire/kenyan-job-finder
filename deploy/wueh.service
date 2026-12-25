@@ -9,10 +9,11 @@ User=__APP_USER__
 Group=__APP_USER__
 WorkingDirectory=__APP_DIR__
 EnvironmentFile=__APP_DIR__/.env
-ExecStart=__APP_DIR__/.venv/bin/python api.py --host 0.0.0.0 --port 8080
+ExecStart=__APP_DIR__/.venv/bin/python api.py --host 0.0.0.0 --port 80
 Restart=on-failure
 RestartSec=3
-NoNewPrivileges=true
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 PrivateTmp=true
 
 [Install]
