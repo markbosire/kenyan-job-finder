@@ -165,10 +165,13 @@ def test_jobs_page_markup_has_tabs_filters_and_actions(client, db_path):
     html = client.get("/").get_data(as_text=True)
     assert "Applied Jobs" in html
     assert "Ignored Jobs" in html
-    assert "Generate CV" in html
-    assert "Job posting" in html
+    assert "More details" in html
+    assert 'data-detail-href' in html
     assert 'id="level-filter"' in html
     assert 'id="type-filter"' in html
+    assert 'id="method-filter"' in html
+    assert 'value="email"' in html and "Email CV" in html
+    assert 'value="form"' in html and "Online form" in html
     assert 'id="remembered-list"' in html
     assert 'href="/sources"' in html
     # Sources chart/overview moved to /sources.
@@ -236,14 +239,68 @@ def test_saved_searches_validation_and_gating(client):
     assert client.delete("/api/saved-searches/999").status_code == 404
 
 
-def test_job_detail_uses_classified_badges_and_job_posting_button(client, db_path):
+def test_job_detail_uses_classified_badges_and_actions(client, db_path):
     register(client)
     url = "https://example.com/detail"
-    insert_job(db_path, url, "Senior Backend Engineer", source="GoogleJobs")
+    insert_job(db_path, url, "Senior Backend Engineer", source="GoogleJobs",
+               description="Send your CV to jobs@example.com with the subject line 'Backend'.")
     resp = client.get("/job?url=" + url)
     assert resp.status_code == 200
     html = resp.get_data(as_text=True)
-    assert "Job posting" in html
+    assert "Go to posting" in html
+    assert "hero-generate-btn" in html
+    assert "Generate CV" in html
     assert "Senior" in html and "Backend" in html
+    assert "Email CV" in html
     assert "Generate CV, cover letter &amp; email" in html
     assert 'href="/sources"' in html
+
+
+def test_application_method_classification():
+    from app.classification import application_method_for, application_method_label
+    assert application_method_label("email") == "Email CV"
+    assert application_method_label("form") == "Online form"
+
+    email = [
+        "How to apply: email your application to careers@example.com with the job title in the subject line.",
+        "Interested? Send your CV to jobs@example.net and we will send you an interview pack.",
+        "To apply, send your CV quoting the job title in the subject line to the recruiter.",
+        "Send your application letter and CV to recruitment@example.org by Friday.",
+    ]
+    form = [
+        "How to apply: submit your CV in English using the form below.",
+        "To apply, send your CV and cover letter through the company's contact form.",
+        "Ready to apply? Send your application via Ashby.",
+        "Apply through the Corus International careers page: https://example.com/apply.",
+        "Apply via the platform here.",
+        "For reasonable accommodation please email access@example.com. Submit your application through our portal.",
+        "",
+    ]
+    for text in email:
+        assert application_method_for("Engineer", text) == "email", text
+    for text in form:
+        assert application_method_for("Engineer", text) == "form", text
+
+
+def test_jobs_api_exposes_application_method(client, db_path):
+    register(client)
+    insert_job(db_path, "https://example.com/email-job", "Backend Engineer",
+               description="Send your CV to jobs@example.com with subject line Backend.")
+    insert_job(db_path, "https://example.com/form-job", "Frontend Engineer",
+               description="Apply online using the application form.")
+    jobs = {j["url"]: j for j in client.get("/api/jobs").get_json()}
+    assert jobs["https://example.com/email-job"]["application_method"] == "email"
+    assert jobs["https://example.com/email-job"]["application_method_label"] == "Email CV"
+    assert jobs["https://example.com/form-job"]["application_method"] == "form"
+    assert jobs["https://example.com/form-job"]["application_method_label"] == "Online form"
+
+
+def test_saved_searches_support_application_method_filter(app, db_path):
+    a = app.test_client()
+    assert register(a, email="method@example.com").status_code == 201
+    created = a.post("/api/saved-searches", json={"method": "email", "type": "Backend"})
+    assert created.status_code == 200
+    search = created.get_json()["search"]
+    assert search["query"] == {"method": "email", "type": "Backend"}
+    assert search["label"] == "Backend · Email CV"
+    assert a.post("/api/saved-searches", json={"method": "bogus"}).status_code == 400

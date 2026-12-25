@@ -62,10 +62,11 @@
   .tab.active[data-tab="ignored"]{background:#E6EAE7;color:var(--ink);}
   .tab.active[data-tab="ignored"] .n{background:var(--slate);color:#fff;}
 
-  .filters{display:grid;grid-template-columns:repeat(3,1fr);}
-  .field{padding:24px 28px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);min-width:0;}
-  .field:nth-child(3n){border-right:none;}
+  .filters{display:grid;grid-template-columns:repeat(4,1fr);}
+  .field{padding:22px 24px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);min-width:0;}
+  .field:nth-child(4n){border-right:none;}
   .field:nth-last-child(-n+3){border-bottom:none;}
+  .field-actions{grid-column:span 2;border-right:none;}
   .field label{display:flex;align-items:center;gap:8px;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--green);margin-bottom:10px;}
   .field input,.field select{width:100%;border:1px solid var(--line);border-radius:5px;padding:10px 13px;font-family:'IBM Plex Sans',sans-serif;font-size:13.5px;color:var(--ink);background:#fff;height:42px;}
   .field select{cursor:pointer;}
@@ -92,7 +93,7 @@
   .rem-apply:focus-visible,.rem-remove:focus-visible{outline:2px solid var(--green);outline-offset:-2px;}
 
   .job-list{padding:0;background:#fff;}
-  .job-row{padding:28px 44px;border-bottom:1px solid var(--line);transition:background-color 0.15s ease;}
+  .job-row{padding:28px 44px;border-bottom:1px solid var(--line);transition:background-color 0.15s ease;cursor:pointer;}
   .job-row:hover{background:#FAFCFB;}
   .job-row:last-child{border-bottom:none;}
   .job-top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;}
@@ -102,10 +103,12 @@
   .job-title a:focus-visible{outline:2px solid var(--green);outline-offset:3px;border-radius:2px;}
   .job-source{display:inline-flex;align-items:center;gap:6px;font-family:'PT Mono',monospace;font-size:10.5px;color:var(--ink-soft);letter-spacing:0.03em;white-space:nowrap;padding-top:3px;}
   .job-source .ic{color:var(--icon);}
-  .job-meta{display:flex;flex-wrap:wrap;gap:6px 18px;font-family:'PT Mono',monospace;font-size:11.5px;color:var(--ink-soft);margin-top:10px;}
+  .job-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;font-family:'PT Mono',monospace;font-size:11.5px;color:var(--ink-soft);margin-top:10px;}
   .meta-item{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow-wrap:anywhere;}
   .meta-item .ic{color:var(--icon);}
   .meta-item.nodate,.meta-item.nodate .ic{color:#A4ABB3;}
+  .app-tag{display:inline-flex;align-items:center;gap:6px;font-family:'PT Mono',monospace;font-size:10px;letter-spacing:0.04em;text-transform:uppercase;padding:4px 9px;border-radius:999px;border:1px solid var(--line);background:#F4F6F8;color:var(--ink-soft);white-space:nowrap;line-height:1.35;}
+  .app-tag .ic{width:12px;height:12px;color:var(--icon);}
   .job-desc{font-family:'IBM Plex Sans',sans-serif;font-size:13px;line-height:1.7;color:var(--ink-soft);margin-top:14px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
   .job-bottom{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;margin-top:20px;}
   .job-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
@@ -134,10 +137,11 @@
 
   @media(max-width:900px){
     .filters{grid-template-columns:repeat(2,1fr);}
-    .field:nth-child(3n){border-right:1px solid var(--line);}
+    .field:nth-child(4n){border-right:1px solid var(--line);}
     .field:nth-child(2n){border-right:none;}
+    .field-actions{grid-column:span 2;border-right:none;}
     .field:nth-last-child(-n+3){border-bottom:1px solid var(--line);}
-    .field:nth-last-child(-n+2){border-bottom:none;}
+    .field:last-child{border-bottom:none;}
   }
   @media(max-width:700px){
     body{padding:0 0 84px;}
@@ -147,8 +151,9 @@
     .tab .n{min-width:18px;height:18px;font-size:9.5px;padding:0 4px;}
     .filters{grid-template-columns:1fr;}
     .field{padding:20px 18px;border-right:none;}
-    .field:nth-child(2n){border-right:none;}
-    .field:nth-last-child(-n+2){border-bottom:1px solid var(--line);}
+    .field:nth-child(2n),.field:nth-child(4n){border-right:none;}
+    .field-actions{grid-column:auto;}
+    .field:nth-last-child(-n+3){border-bottom:1px solid var(--line);}
     .field:last-child{border-bottom:none;}
     .remembered{padding:14px 18px 16px;}
     .rem-apply{max-width:210px;}
@@ -189,6 +194,7 @@
   <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></symbol>
   <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3l10 18H2zM12 10v5M12 18h.01"/></symbol>
   <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></symbol>
   <symbol id="i-clock-arrow" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/></symbol>
 </svg>
 <header class="navbar">
@@ -239,6 +245,14 @@
         <label for="type-filter"><svg class="ic" aria-hidden="true"><use href="#i-bolt"/></svg>Job type</label>
         <select id="type-filter"><option value="">All types</option></select>
       </div>
+      <div class="field">
+        <label for="method-filter"><svg class="ic" aria-hidden="true"><use href="#i-mail"/></svg>Application method</label>
+        <select id="method-filter">
+          <option value="">All methods</option>
+          <option value="email">Email CV</option>
+          <option value="form">Online form</option>
+        </select>
+      </div>
       <div class="field field-actions">
         <label>Matching jobs</label>
         <div class="field-actions-row">
@@ -265,7 +279,7 @@ const API_BASE = '';
 const PAGE_SIZE = 10;
 const LEVEL_ORDER = ['Internship','Entry level','Junior','Mid level','Senior','Lead / Principal','Manager','Director / Executive'];
 const TYPE_ORDER = ['Backend','Frontend','Full Stack','Mobile','DevOps / Cloud','Data','AI / ML','QA / Testing','Security','IT Support','Design / UX','Product / Project','Software Engineering','Other'];
-const DEFAULT_STATE = { tab: 'all', q: '', source: 'all', location: '', level: '', type: '' };
+const DEFAULT_STATE = { tab: 'all', q: '', source: 'all', location: '', level: '', type: '', method: '' };
 const STORAGE_PREFIX = 'wueh.jobs.filters.';
 
 let JOBS = [];
@@ -279,6 +293,7 @@ const sourceFilter = document.getElementById('source-filter');
 const locationFilter = document.getElementById('location-filter');
 const levelFilter = document.getElementById('level-filter');
 const typeFilter = document.getElementById('type-filter');
+const methodFilter = document.getElementById('method-filter');
 const filterCount = document.getElementById('filter-count');
 const clearBtn = document.getElementById('clear-btn');
 const tabBar = document.getElementById('tab-bar');
@@ -346,10 +361,11 @@ function sanitizeState(){
   state.source = state.source && state.source !== 'all' && sources.has(state.source) ? state.source : 'all';
   state.level = state.level && levels.has(state.level) ? state.level : '';
   state.type = state.type && types.has(state.type) ? state.type : '';
+  state.method = (state.method === 'email' || state.method === 'form') ? state.method : '';
 }
 
 function stateHasFilterFields(){
-  return !!(state.q.trim() || state.location.trim() || state.source !== 'all' || state.level || state.type);
+  return !!(state.q.trim() || state.location.trim() || state.source !== 'all' || state.level || state.type || state.method);
 }
 
 function readControls(){
@@ -358,6 +374,7 @@ function readControls(){
   state.location = locationFilter.value;
   state.level = levelFilter.value;
   state.type = typeFilter.value;
+  state.method = methodFilter.value;
 }
 
 function writeControls(){
@@ -366,6 +383,7 @@ function writeControls(){
   locationFilter.value = state.location;
   levelFilter.value = state.level;
   typeFilter.value = state.type;
+  methodFilter.value = state.method;
   tabBar.querySelectorAll('.tab').forEach(function(tab){
     const active = tab.dataset.tab === state.tab;
     tab.classList.toggle('active', active);
@@ -380,6 +398,7 @@ function queryFromState(){
   if (state.location.trim()) q.location = state.location.trim();
   if (state.level) q.level = state.level;
   if (state.type) q.type = state.type;
+  if (state.method) q.method = state.method;
   if (q.tab === 'all') delete q.tab;
   return q;
 }
@@ -388,7 +407,7 @@ function stateFromQuery(query){
   const next = Object.assign({}, DEFAULT_STATE);
   query = query || {};
   if (['all','applied','ignored'].indexOf(query.tab) !== -1) next.tab = query.tab;
-  ['q','source','location','level','type'].forEach(function(key){
+  ['q','source','location','level','type','method'].forEach(function(key){
     if (typeof query[key] === 'string') next[key] = query[key];
   });
   if (!next.source) next.source = 'all';
@@ -410,6 +429,7 @@ function persistState(){
   if (state.location.trim()) params.set('location', state.location.trim());
   if (state.level) params.set('level', state.level);
   if (state.type) params.set('type', state.type);
+  if (state.method) params.set('method', state.method);
   const qs = params.toString();
   try {
     history.replaceState(null, '', location.pathname + (qs ? '?' + qs : ''));
@@ -421,7 +441,7 @@ function persistState(){
 
 function suggestedQueryFromParams(){
   const params = new URLSearchParams(location.search);
-  const keys = ['tab','q','source','location','level','type'];
+  const keys = ['tab','q','source','location','level','type','method'];
   if (!keys.some(function(k){ return params.has(k); })) return null;
   const next = Object.assign({}, DEFAULT_STATE);
   keys.forEach(function(k){ if (params.has(k)) next[k] = params.get(k) || ''; });
@@ -493,37 +513,30 @@ function renderJobs(jobs){
     const desc = esc((j.description || '').slice(0, 300));
     const appliedOn = j.status === 'applied';
     const ignoredOn = j.status === 'ignored';
-    const directUrl = safeUrl(j.direct_url || j.url);
-    let destLabel = '';
-    if (directUrl){
-      let destHost = '';
-      try { destHost = new URL(directUrl).hostname.replace(/^www\./, ''); } catch (_) {}
-      destLabel = (j.direct_url_resolved ? 'Direct' : 'Source') + (destHost ? ' \u00b7 ' + destHost : '');
-    }
     const encodedUrl = esc(encodeURIComponent(j.url || ''));
     const detailHref = j.url ? esc('/job?url=' + encodeURIComponent(j.url)) : null;
-    const detailLinkHtml = detailHref
-      ? '<a class="detail-link" href="' + detailHref + '">' + icon('sparkles') + 'Generate CV</a>'
-      : '';
     const titleHtml = detailHref
       ? '<a href="' + detailHref + '">' + esc(j.title || 'Untitled') + '</a>'
       : esc(j.title || 'Untitled');
-    const postingHtml = directUrl
-      ? '<a href="' + esc(directUrl) + '" class="open-link" target="_blank" rel="noopener noreferrer" data-dest="' + esc(destLabel) + '" aria-label="Job posting' + (destLabel ? ': ' + esc(destLabel) : '') + ' (opens in a new tab)">' + icon('external') + 'Job posting</a>'
-      : '<span class="open-link off">' + icon('external') + 'No job posting</span>';
+    const method = (j.application_method === 'email') ? 'email' : 'form';
+    const methodLabel = j.application_method_label || (method === 'email' ? 'Email CV' : 'Online form');
+    const moreDetailsHtml = detailHref
+      ? '<a class="detail-link" href="' + detailHref + '">' + icon('file') + 'More details</a>'
+      : '';
     const meta =
       '<span class="meta-item">' + icon('building') + esc(j.company || 'Unknown company') + '</span>' +
       '<span class="meta-item">' + icon('pin') + esc(j.location || 'Location not listed') + '</span>' +
       '<span class="meta-item' + (date ? '' : ' nodate') + '">' + icon('calendar') + esc(date || 'No date') + '</span>' +
       (j.job_level ? '<span class="meta-item">' + icon('chart') + esc(j.job_level) + '</span>' : '') +
-      (j.job_type ? '<span class="meta-item">' + icon('bolt') + esc(j.job_type) + '</span>' : '');
-    return '<article class="job-row">' +
+      (j.job_type ? '<span class="meta-item">' + icon('bolt') + esc(j.job_type) + '</span>' : '') +
+      '<span class="app-tag" data-method="' + method + '">' + icon(method === 'email' ? 'mail' : 'file') + esc(methodLabel) + '</span>';
+    return '<article class="job-row" data-detail-href="' + (detailHref || '') + '">' +
       '<div class="job-top"><div class="job-title">' + titleHtml + '</div>' +
       '<div class="job-source">' + icon('globe') + esc(j.source || 'Unknown') + '</div></div>' +
       '<div class="job-meta">' + meta + '</div>' +
       (desc ? '<div class="job-desc">' + desc + '</div>' : '') +
       '<div class="job-bottom">' +
-        '<div class="job-actions">' + detailLinkHtml + postingHtml + '</div>' +
+        '<div class="job-actions">' + moreDetailsHtml + '</div>' +
         '<div class="status-group" role="group" aria-label="Application status">' +
           '<button type="button" class="toggle-btn applied-btn' + (appliedOn ? ' on' : '') + '" aria-pressed="' + appliedOn + '" data-url="' + encodedUrl + '">' + icon('check') + 'Applied</button>' +
           '<button type="button" class="toggle-btn ignore-btn' + (ignoredOn ? ' on' : '') + '" aria-pressed="' + ignoredOn + '" data-url="' + encodedUrl + '">' + icon('eye-off') + 'Ignore</button>' +
@@ -540,12 +553,13 @@ function applyFilters(options){
   const search = state.q.trim().toLowerCase();
   const location = state.location.trim().toLowerCase();
   const filtered = JOBS.filter(function(j){
-    const text = [j.title, j.company, j.description, j.location, j.source, j.job_level, j.job_type].join(' ').toLowerCase();
+    const text = [j.title, j.company, j.description, j.location, j.source, j.job_level, j.job_type, j.application_method_label].join(' ').toLowerCase();
     if (search && text.indexOf(search) === -1) return false;
     if (state.source !== 'all' && j.source !== state.source) return false;
     if (location && (j.location || '').toLowerCase().indexOf(location) === -1) return false;
     if (state.level && j.job_level !== state.level) return false;
     if (state.type && j.job_type !== state.type) return false;
+    if (state.method && j.application_method !== state.method) return false;
     const s = j.status || '';
     if (state.tab === 'applied' && s !== 'applied') return false;
     if (state.tab === 'ignored' && s !== 'ignored') return false;
@@ -579,6 +593,7 @@ clearBtn.addEventListener('click', function(){
   state.location = '';
   state.level = '';
   state.type = '';
+  state.method = '';
   writeControls();
   applyFilters({ read: false, remember: false });
 });
@@ -595,6 +610,7 @@ sourceFilter.addEventListener('change', function(){ applyFilters(); });
 locationFilter.addEventListener('input', function(){ applyFilters(); });
 levelFilter.addEventListener('change', function(){ applyFilters(); });
 typeFilter.addEventListener('change', function(){ applyFilters(); });
+methodFilter.addEventListener('change', function(){ applyFilters(); });
 
 rememberedList.addEventListener('click', async function(e){
   const applyBtn = e.target.closest('.rem-apply');
@@ -633,7 +649,12 @@ rememberedList.addEventListener('click', async function(e){
 
 jobList.addEventListener('click', async function(e){
   const btn = e.target.closest('.toggle-btn');
-  if (!btn) return;
+  if (!btn){
+    if (e.target.closest('a, button')) return;
+    const row = e.target.closest('.job-row');
+    if (row && row.dataset.detailHref) window.location.href = row.dataset.detailHref;
+    return;
+  }
   const url = decodeURIComponent(btn.dataset.url);
   const job = JOBS.find(function(j){ return j.url === url; });
   if (!job) return;

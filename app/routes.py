@@ -19,7 +19,12 @@ from flask_login import current_user, login_required
 
 from . import ai, cv
 from .candidate_profile import CANDIDATE_PROFILE
-from .classification import JOB_TYPE_OPTIONS, classify_job
+from .classification import (
+    JOB_TYPE_OPTIONS,
+    application_method_for,
+    application_method_label,
+    classify_job,
+)
 from .db import get_db, get_generated_document
 from .profile import profile_complete_required, profile_is_complete
 from .saved_searches import (
@@ -225,6 +230,9 @@ def jobs():
             "direct_url_resolved": bool(r["direct_url"] and r["direct_url"] != r["url"]),
         }
         job["job_level"], job["job_type"] = classify_job(job)
+        method = application_method_for(job["title"], job["description"])
+        job["application_method"] = method
+        job["application_method_label"] = application_method_label(method)
         result.append(job)
     return jsonify(result)
 
@@ -405,6 +413,9 @@ def job_detail():
         "direct_url_status": row["direct_url_status"] or "",
     }
     job["job_level"], job["job_type"] = classify_job(job)
+    method = application_method_for(job["title"], job["description"])
+    job["application_method"] = method
+    job["application_method_label"] = application_method_label(method)
     user = _current_user_payload()
     return render_template(
         "job.html",

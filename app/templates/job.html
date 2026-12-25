@@ -67,7 +67,12 @@
   .badge.status-applied{color:var(--green);border-color:#B7DCC2;background:var(--green-soft);}
   .badge.status-ignored{color:var(--ink-soft);border-color:var(--line-strong);background:#EEF0F2;}
   .detail-meta-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:16px;}
-  .open-link{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:34px;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.02em;padding:6px 13px;border-radius:5px;background:#fff;color:var(--ink);border:1px solid var(--line-strong);text-decoration:none;white-space:nowrap;}
+  .detail-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:16px;}
+  .detail-link{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.02em;padding:7px 14px;border-radius:5px;background:var(--green-soft);color:var(--green);border:1px solid var(--green);cursor:pointer;white-space:nowrap;transition:background 0.15s,color 0.15s;}
+  .detail-link:hover:not(:disabled){background:var(--green);color:#fff;}
+  .detail-link:focus-visible{outline:2px solid var(--green);outline-offset:2px;}
+  .detail-link:disabled{opacity:0.6;cursor:not-allowed;}
+  .open-link{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.02em;padding:7px 14px;border-radius:5px;background:#fff;color:var(--ink);border:1px solid var(--line-strong);text-decoration:none;white-space:nowrap;}
   .open-link:hover{border-color:var(--green);color:var(--green);}
   .open-link:focus-visible{outline:2px solid var(--green);outline-offset:2px;}
   .open-link[data-dest]::after{content:attr(data-dest);position:absolute;left:0;bottom:calc(100% + 8px);z-index:40;display:block;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:6px 9px;border-radius:4px;background:var(--ink);color:#fff;font-family:'PT Mono',monospace;font-size:10px;font-weight:400;letter-spacing:0.02em;line-height:1.35;opacity:0;visibility:hidden;transform:translateY(2px);transition:opacity 0.12s ease,transform 0.12s ease,visibility 0.12s;pointer-events:none;box-shadow:0 4px 12px rgba(18,24,31,0.16);}
@@ -145,6 +150,7 @@
   <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
   <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></symbol>
   <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8M8 17h5"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></symbol>
 </svg>
 {% set ex = existing or {} %}
 {% set job_url = (job.url or '') if job else '' %}
@@ -200,13 +206,19 @@
           {% if job and job.source %}<span class="badge source"><svg class="ic" aria-hidden="true"><use href="#i-globe"/></svg>{{ job.source }}</span>{% endif %}
           {% if job and job.job_level %}<span class="badge level"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg>{{ job.job_level }}</span>{% endif %}
           {% if job and job.job_type %}<span class="badge type"><svg class="ic" aria-hidden="true"><use href="#i-bolt"/></svg>{{ job.job_type }}</span>{% endif %}
+          {% if job and job.application_method %}
+          <span class="badge method"><svg class="ic" aria-hidden="true"><use href="#{{ 'i-mail' if job.application_method == 'email' else 'i-file' }}"/></svg>{{ job.application_method_label }}</span>
+          {% endif %}
           {% if job_status == 'applied' %}<span class="badge status-applied">Applied</span>{% elif job_status == 'ignored' %}<span class="badge status-ignored">Ignored</span>{% endif %}
         </div>
       </div>
       <div class="detail-meta-row">
         <span class="meta-item{% if not (job and job.date_posted) %} nodate{% endif %}"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg>{% if job and job.date_posted %}Posted {{ job.date_posted }}{% else %}Date not listed{% endif %}</span>
+      </div>
+      <div class="detail-actions">
+        <button type="button" id="hero-generate-btn" class="detail-link" aria-controls="ai-application-kit"><svg class="ic" aria-hidden="true"><use href="#i-sparkles"/></svg><span id="hero-generate-label">Generate CV</span></button>
         {% if is_http %}
-        <a class="open-link" href="{{ direct_url }}" target="_blank" rel="noopener noreferrer"{% if is_http %} data-dest="{{ dest_label }}" aria-label="Job posting: {{ dest_label }} (opens in a new tab)"{% endif %}><svg class="ic" aria-hidden="true"><use href="#i-external"/></svg>Job posting</a>
+        <a class="open-link" id="go-to-posting" href="{{ direct_url }}" target="_blank" rel="noopener noreferrer" data-dest="{{ dest_label }}" aria-label="Go to posting: {{ dest_label }} (opens in a new tab)"><svg class="ic" aria-hidden="true"><use href="#i-external"/></svg>Go to posting</a>
         {% endif %}
       </div>
       {% if job and job.description %}
@@ -217,7 +229,7 @@
     </div>
   </div>
 
-  <div class="frame">
+  <div class="frame" id="ai-application-kit">
     <div class="frame-head"><svg class="ic" aria-hidden="true"><use href="#i-sparkles"/></svg>AI application kit</div>
     <div class="kit-body">
       <p class="kit-note"><strong>Heads up:</strong> Your profile is a fictional placeholder for now, so treat the generated CV, cover letter and email as a starting draft and edit them before sending.</p>
@@ -301,6 +313,9 @@
 
   const generateBtn = document.getElementById('generate-btn');
   const generateLabel = document.getElementById('generate-label');
+  const heroGenerateBtn = document.getElementById('hero-generate-btn');
+  const heroGenerateLabel = document.getElementById('hero-generate-label');
+  const aiKitFrame = document.getElementById('ai-application-kit');
   const kitStatus = document.getElementById('kit-status');
   const kitMeta = document.getElementById('kit-meta');
   const kitMetaText = document.getElementById('kit-meta-text');
@@ -369,6 +384,11 @@
     generateBtn.disabled = pending;
     generateLabel.textContent = pending ? 'Writing your CV and cover letter\u2026' : (outputs.hidden ? IDLE_LABEL : REGEN_LABEL);
     generateBtn.setAttribute('aria-busy', pending ? 'true' : 'false');
+    if (heroGenerateBtn){
+      heroGenerateBtn.disabled = pending;
+      if (heroGenerateLabel) heroGenerateLabel.textContent = pending ? 'Writing your CV\u2026' : 'Generate CV';
+      heroGenerateBtn.setAttribute('aria-busy', pending ? 'true' : 'false');
+    }
   }
 
   function updateMeta(provider, model, generatedAt, remaining){
@@ -426,7 +446,7 @@
     generateLabel.textContent = IDLE_LABEL;
   }
 
-  generateBtn.addEventListener('click', async function(){
+  async function runGeneration(){
     if (generateBtn.disabled) return;
     clearError();
     setPending(true);
@@ -465,15 +485,21 @@
       }
       applyResult(data);
       setStatus(data.cached ? 'Loaded your saved application kit.' : 'Your application kit is ready.');
-      generateLabel.textContent = REGEN_LABEL;
-      generateBtn.disabled = false;
-      generateBtn.setAttribute('aria-busy', 'false');
+      setPending(false);
     } catch (err){
       showError('Unable to reach the server. Check your connection and try again.');
       setStatus('');
       setPending(false);
     }
-  });
+  }
+
+  generateBtn.addEventListener('click', runGeneration);
+  if (heroGenerateBtn){
+    heroGenerateBtn.addEventListener('click', function(){
+      if (aiKitFrame) aiKitFrame.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      runGeneration();
+    });
+  }
 
   async function copyText(text){
     if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function'){

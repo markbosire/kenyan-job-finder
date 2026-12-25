@@ -102,7 +102,7 @@ Data layer (`app/profile.py` + `app/db.py`): `user_profiles(user_id PK, full_nam
 
 ## Job pages & AI application kit
 
-Every job in the dashboard links to `/job?url=<job url>` (login required), which shows the full description and a **Generate CV, cover letter & email** button.
+Every job card opens `/job?url=<job url>` (login required) when clicked, via its **More details** button, or via the title. The detail page shows the full description, an application-method tag, **Generate CV** (scrolls to and runs the AI kit) and **Go to posting** (opens the resolved direct posting URL when available), plus the **Generate CV, cover letter & email** kit button.
 
 - Candidate profile: **fictional placeholder** in `app/candidate_profile.py` (Amina Wanjiku, Full-Stack Software Engineer) — replace with real profile data later.
 - One AI call produces: tailored ATS-friendly CV content, tailored cover letter, and a short application email saying the CV and cover letter are attached.
@@ -119,7 +119,7 @@ Every job in the dashboard links to `/job?url=<job url>` (login required), which
 Aggregator search/detail pages often add a hop before the employer/ATS posting. `app/direct_links.py` resolves the most direct **public** posting URL and caches it on the job row:
 
 - `jobs.direct_url`, `jobs.direct_url_status`, `jobs.direct_url_resolved_at` (added by `init_db_conn` migration).
-- `GET /api/jobs` exposes `direct_url` (always usable; falls back to `url`), `direct_url_status`, and `direct_url_resolved`; `/job` and the Jobs page **Job posting** button use `direct_url`.
+- `GET /api/jobs` exposes `direct_url` (always usable; falls back to `url`), `direct_url_status`, and `direct_url_resolved`; the job detail **Go to posting** button uses `direct_url`.
 - Extraction: public HTTP fetch only (no logins, cookies, CAPTCHA solving or paywall bypass), then `JobPosting` JSON-LD (`url`/`sameAs`/`applyUrl`/`potentialAction`), embedded `applyUrl`/`direct_url` keys, meta-refresh/canonical/og:url, and apply/original-posting anchor text with redirect-wrapper unwrapping, tracking-param stripping, and up to 2 public hops. Social/share/auth/signup links and maps/search pages are ignored. LinkedIn uses its public guest `jobPosting` endpoint; ATS hosts (Greenhouse, Ashby, Workday, Taleo, BambooHR, careers-page, etc.) are treated as terminal.
 - Statuses: `resolved` (external direct URL cached), `direct` (stored URL is already the posting; fallback), `login_required`, `blocked` (401/403/429/bot), `unresolved` (e.g. Google Jobs JS search URL), `error`.
 - Google Jobs search URLs need JS/unblocked egress, so batch resolution matches them against other sources by normalized title+company (using their direct URL when resolved); unmatched ones fall back to the Google URL.
@@ -132,11 +132,12 @@ Aggregator search/detail pages often add a hop before the employer/ATS posting. 
 
 ### Jobs dashboard, filters & saved searches
 
-- **Jobs home (`/`)** contains only the job tracker tabs, filters, and results. Tabs are **All Jobs** (unstatused), **Applied Jobs**, and **Ignored Jobs** with live counts; job cards have **Generate CV** (opens `/job?url=...`), **Job posting** (opens the resolved direct posting URL when one is cached, otherwise the stored source URL), and Applied/Ignore toggles.
-- **Filters**: search, source, location, **job level**, and **job type** (Backend, Frontend, Full Stack, Mobile, DevOps / Cloud, Data, AI / ML, QA / Testing, Security, IT Support, Design / UX, Product / Project, Software Engineering, Other). `job_level` and `job_type` are derived per job in `app/classification.py` and included in `GET /api/jobs`.
+- **Jobs home (`/`)** contains only the job tracker tabs, filters, and results. Tabs are **All Jobs** (unstatused), **Applied Jobs**, and **Ignored Jobs** with live counts. Each job card is clickable (whole row, title, and **More details** button) to open `/job?url=...`; the card keeps only the Applied/Ignore toggles as separate actions. Job detail carries **Generate CV** and **Go to posting** instead of the card.
+- **Filters**: search, source, location, **job level**, **job type** (Backend, Frontend, Full Stack, Mobile, DevOps / Cloud, Data, AI / ML, QA / Testing, Security, IT Support, Design / UX, Product / Project, Software Engineering, Other), and **application method** (`Email CV` / `Online form`). `job_level`, `job_type`, and `application_method` are derived per job in `app/classification.py` and included in `GET /api/jobs`; cards show a matching tag for the method and a badge on the detail page.
+- **Application-method classifier** (`application_method_for` in `app/classification.py`): lightweight offline rule/score model over the description. It labels a job `email` ("Email CV") when the description explicitly says to send a CV/application by email or with a subject line, and `form` ("Online form") when the posting points to an application form/portal/ATS or gives no email instruction (the common default). Indirect contact emails for privacy/accommodations/support are ignored.
 - **Remembered filters**: filter state is synced to URL query params (`tab`, `q`, `source`, `location`, `level`, `type`), persisted per user in `localStorage`, and distinct active queries are saved server-side so they can be restored from the **Remembered searches** chips (including across browsers).
   - `GET /api/saved-searches` → `{searches: [{id, label, query, created_at, updated_at}]}`
-  - `POST /api/saved-searches` with filter JSON (e.g. `{q, source, location, level, type, tab}`) — upserts the normalized query; empty/all-default queries are rejected.
+  - `POST /api/saved-searches` with filter JSON (e.g. `{q, source, location, level, type, method, tab}`) — upserts the normalized query; `method` is `email` or `form`; empty/all-default queries are rejected.
   - `DELETE /api/saved-searches/<id>` — forget a saved search (owner only).
   - Table: `saved_searches(id, user_id, label, query_json, created_at, updated_at, UNIQUE(user_id, query_json))`, pruned to the 12 most recent per user.
 - **Sources page (`/sources`)**: shows the sources in the current run — total/earliest/latest run stats, per-source job totals + share bars, applied/ignored counts for the user, posted-date ranges, and a **View jobs** link that opens `/?source=<name>`. JSON equivalent: `GET /api/sources` → `{summary: {...}, sources: [...]}`.
@@ -241,7 +242,7 @@ kenyan-job-finder/
 │   ├── __init__.py         # app factory, LoginManager, sessions
 │   ├── auth.py             # register/login/logout/me
 │   ├── profile.py          # profile data layer/validation + /profile + /api/profile + gate
-│   ├── classification.py   # derives job_level + job_type for filters
+│   ├── classification.py   # derives job_level + job_type + application_method for filters
 │   ├── direct_links.py     # public direct-posting URL resolver + SQLite cache
 │   ├── saved_searches.py   # per-user remembered filter queries
 │   ├── routes.py           # pages, sources, jobs/status, saved searches, job detail, AI generate, artifacts

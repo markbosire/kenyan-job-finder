@@ -12,7 +12,7 @@ import sqlite3
 
 from .db import get_db
 
-ALLOWED_QUERY_KEYS = ("q", "source", "location", "level", "type", "tab")
+ALLOWED_QUERY_KEYS = ("q", "source", "location", "level", "type", "method", "tab")
 TAB_VALUES = ("all", "applied", "ignored")
 MAX_SAVED_PER_USER = 12
 
@@ -47,12 +47,20 @@ def normalize_query(data):
         ("location", 90),
         ("level", 60),
         ("type", 60),
+        ("method", 30),
     ):
         value = _clean_value(data.get(key), key, max_len)
         if key in ("source", "level", "type") and value.lower() in ("all", "any"):
             value = ""
         if value:
             query[key] = value
+
+    method = query.get("method", "")
+    if method:
+        method = method.lower()
+        if method not in ("email", "form"):
+            raise SavedSearchValidationError("method must be email or form")
+        query["method"] = method
 
     tab = data.get("tab", "all")
     if tab is None or tab == "":
@@ -86,6 +94,10 @@ def query_label(query):
         parts.append(query["source"])
     if query.get("location"):
         parts.append(query["location"])
+    if query.get("method") == "email":
+        parts.append("Email CV")
+    elif query.get("method") == "form":
+        parts.append("Online form")
     if query.get("tab") == "applied":
         parts.append("Applied Jobs")
     elif query.get("tab") == "ignored":
