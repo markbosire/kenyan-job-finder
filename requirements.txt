@@ -14,3 +14,4 @@ waitress>=3.0
 fpdf2>=2.7
 # stealth browser for WAF-protected job boards (UNICEF); uses system Chrome/Chromium
 nodriver>=0.50.99
+pytest>=7
