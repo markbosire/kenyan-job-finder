@@ -1,0 +1,5 @@
+SHELL=/bin/bash
+MAILTO=""
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# Per-user job lookups + feed distribution every 6 hours (UTC).
+30 */6 * * * __APP_USER__ cd __APP_DIR__ && bash user_cron.sh

@@ -27,6 +27,7 @@ from .application_method import (
 )
 from .db import get_db, get_generated_document
 from .direct_links import is_search_results_url
+from .job_visibility import has_user_feed, visible_jobs_sql
 from .profile import profile_complete_required, profile_is_complete
 from .saved_searches import (
     SavedSearchValidationError,
@@ -39,18 +40,9 @@ bp = Blueprint("main", __name__)
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_GENERATED_DIR = os.path.join(REPO_ROOT, "data", "generated")
-# Dead postings and GoogleJobs rows without a resolved real posting link stay
-# in the DB for history/retry/detail links but are not listed as active jobs
-# or counted on the Sources page.
-def _visible_jobs_sql(alias=""):
-    prefix = (alias + ".") if alias else ""
-    return (
-        f"COALESCE({prefix}direct_url_status, '') NOT IN ('expired', 'removed')"
-        " AND ("
-        f"LOWER(REPLACE(COALESCE({prefix}source, ''), ' ', '')) != 'googlejobs'"
-        f" OR (COALESCE({prefix}direct_url_status, '') = 'resolved'"
-        f" AND COALESCE({prefix}direct_url, '') != ''))"
-    )
+# Dead postings and unlinked GoogleJobs rows are filtered by
+# app.job_visibility.visible_jobs_sql; users with a completed feed are scoped
+# to their distributed jobs (plus explicitly tracked ones).
 
 
 def _generated_dir():
@@ -96,38 +88,79 @@ def _current_user_payload():
 
 
 def _sources_payload(db_path, user_id):
-    """Summarise the job sources present in the current (latest) job pool."""
+    """Summarise the user's visible job feed/sources (feed-scoped after cron)."""
     conn = get_db(db_path)
     try:
-        totals = conn.execute(
-            f"""
-            SELECT COUNT(*) AS total_jobs,
-                   COUNT(DISTINCT COALESCE(NULLIF(source, ''), 'Unknown')) AS source_count,
-                   MIN(NULLIF(date_posted, '')) AS earliest,
-                   MAX(NULLIF(date_posted, '')) AS latest,
-                   MAX(last_seen) AS run_at
-            FROM jobs
-            WHERE {_visible_jobs_sql()}
-            """
-        ).fetchone()
-        rows = conn.execute(
-            f"""
-            SELECT COALESCE(NULLIF(j.source, ''), 'Unknown') AS source,
-                   COUNT(*) AS jobs,
-                   SUM(CASE WHEN s.status = 'applied' THEN 1 ELSE 0 END) AS applied,
-                   SUM(CASE WHEN s.status = 'ignored' THEN 1 ELSE 0 END) AS ignored,
-                   MIN(NULLIF(j.date_posted, '')) AS earliest,
-                   MAX(NULLIF(j.date_posted, '')) AS latest,
-                   MAX(j.last_seen) AS last_seen
-            FROM jobs j
-            LEFT JOIN job_status s
-                   ON s.url = j.url AND s.user_id = ?
-            WHERE {_visible_jobs_sql('j')}
-            GROUP BY COALESCE(NULLIF(j.source, ''), 'Unknown')
-            ORDER BY jobs DESC, source COLLATE NOCASE ASC
-            """,
-            (user_id,),
-        ).fetchall()
+        feed_ready = has_user_feed(conn, user_id)
+        if feed_ready:
+            totals = conn.execute(
+                f"""
+                SELECT COUNT(*) AS total_jobs,
+                       COUNT(DISTINCT COALESCE(NULLIF(j.source, ''), 'Unknown')) AS source_count,
+                       MIN(NULLIF(j.date_posted, '')) AS earliest,
+                       MAX(NULLIF(j.date_posted, '')) AS latest,
+                       MAX(j.last_seen) AS run_at
+                FROM jobs j
+                LEFT JOIN job_status s
+                       ON s.url = j.url AND s.user_id = ?
+                LEFT JOIN user_jobs uj
+                       ON uj.user_id = ? AND uj.url = j.url
+                WHERE {visible_jobs_sql('j')}
+                  AND (uj.url IS NOT NULL OR s.status IS NOT NULL)
+                """,
+                (user_id, user_id),
+            ).fetchone()
+            rows = conn.execute(
+                f"""
+                SELECT COALESCE(NULLIF(j.source, ''), 'Unknown') AS source,
+                       COUNT(*) AS jobs,
+                       SUM(CASE WHEN s.status = 'applied' THEN 1 ELSE 0 END) AS applied,
+                       SUM(CASE WHEN s.status = 'ignored' THEN 1 ELSE 0 END) AS ignored,
+                       MIN(NULLIF(j.date_posted, '')) AS earliest,
+                       MAX(NULLIF(j.date_posted, '')) AS latest,
+                       MAX(j.last_seen) AS last_seen
+                FROM jobs j
+                LEFT JOIN job_status s
+                       ON s.url = j.url AND s.user_id = ?
+                LEFT JOIN user_jobs uj
+                       ON uj.user_id = ? AND uj.url = j.url
+                WHERE {visible_jobs_sql('j')}
+                  AND (uj.url IS NOT NULL OR s.status IS NOT NULL)
+                GROUP BY COALESCE(NULLIF(j.source, ''), 'Unknown')
+                ORDER BY jobs DESC, source COLLATE NOCASE ASC
+                """,
+                (user_id, user_id),
+            ).fetchall()
+        else:
+            totals = conn.execute(
+                f"""
+                SELECT COUNT(*) AS total_jobs,
+                       COUNT(DISTINCT COALESCE(NULLIF(source, ''), 'Unknown')) AS source_count,
+                       MIN(NULLIF(date_posted, '')) AS earliest,
+                       MAX(NULLIF(date_posted, '')) AS latest,
+                       MAX(last_seen) AS run_at
+                FROM jobs
+                WHERE {visible_jobs_sql()}
+                """
+            ).fetchone()
+            rows = conn.execute(
+                f"""
+                SELECT COALESCE(NULLIF(j.source, ''), 'Unknown') AS source,
+                       COUNT(*) AS jobs,
+                       SUM(CASE WHEN s.status = 'applied' THEN 1 ELSE 0 END) AS applied,
+                       SUM(CASE WHEN s.status = 'ignored' THEN 1 ELSE 0 END) AS ignored,
+                       MIN(NULLIF(j.date_posted, '')) AS earliest,
+                       MAX(NULLIF(j.date_posted, '')) AS latest,
+                       MAX(j.last_seen) AS last_seen
+                FROM jobs j
+                LEFT JOIN job_status s
+                       ON s.url = j.url AND s.user_id = ?
+                WHERE {visible_jobs_sql('j')}
+                GROUP BY COALESCE(NULLIF(j.source, ''), 'Unknown')
+                ORDER BY jobs DESC, source COLLATE NOCASE ASC
+                """,
+                (user_id,),
+            ).fetchall()
     finally:
         conn.close()
 
@@ -216,23 +249,50 @@ def health():
 def jobs():
     conn = get_db(current_app.config["DATABASE"])
     try:
-        rows = conn.execute(
-            f"""
-            SELECT j.url, j.title, j.company, j.location, j.date_posted,
-                   j.source, j.description, j.direct_url,
-                   j.direct_url_status, j.application_method,
-                   j.application_method_confidence,
-                   j.application_method_evidence,
-                   j.application_method_checked_at,
-                   j.application_method_fingerprint, s.status
-            FROM jobs j
-            LEFT JOIN job_status s
-                   ON j.url = s.url AND s.user_id = ?
-            WHERE {_visible_jobs_sql('j')}
-            ORDER BY j.last_seen DESC, j.date_posted DESC
-            """,
-            (current_user.id,),
-        ).fetchall()
+        feed_ready = has_user_feed(conn, current_user.id)
+        if feed_ready:
+            rows = conn.execute(
+                f"""
+                SELECT j.url, j.title, j.company, j.location, j.date_posted,
+                       j.source, j.description, j.direct_url,
+                       j.direct_url_status, j.application_method,
+                       j.application_method_confidence,
+                       j.application_method_evidence,
+                       j.application_method_checked_at,
+                       j.application_method_fingerprint, s.status,
+                       uj.matched_keyword, uj.delivered_at,
+                       uj.first_delivered_at, uj.is_new
+                FROM jobs j
+                LEFT JOIN job_status s
+                       ON j.url = s.url AND s.user_id = ?
+                LEFT JOIN user_jobs uj
+                       ON uj.url = j.url AND uj.user_id = ?
+                WHERE {visible_jobs_sql('j')}
+                  AND (uj.url IS NOT NULL OR s.status IS NOT NULL)
+                ORDER BY j.last_seen DESC, j.date_posted DESC
+                """,
+                (current_user.id, current_user.id),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                f"""
+                SELECT j.url, j.title, j.company, j.location, j.date_posted,
+                       j.source, j.description, j.direct_url,
+                       j.direct_url_status, j.application_method,
+                       j.application_method_confidence,
+                       j.application_method_evidence,
+                       j.application_method_checked_at,
+                       j.application_method_fingerprint, s.status,
+                       NULL AS matched_keyword, NULL AS delivered_at,
+                       NULL AS first_delivered_at, 0 AS is_new
+                FROM jobs j
+                LEFT JOIN job_status s
+                       ON j.url = s.url AND s.user_id = ?
+                WHERE {visible_jobs_sql('j')}
+                ORDER BY j.last_seen DESC, j.date_posted DESC
+                """,
+                (current_user.id,),
+            ).fetchall()
     finally:
         conn.close()
 
@@ -282,10 +342,77 @@ def jobs():
             ),
             "application_method_checked_at": analysis.get("checked_at"),
             "application_method_fresh": bool(analysis.get("fresh")),
+            "feed_ready": feed_ready,
+            "matched_keyword": r["matched_keyword"] or "",
+            "delivered_at": r["delivered_at"] or "",
+            "first_delivered_at": r["first_delivered_at"] or "",
+            "is_new": bool(r["is_new"]),
         })
         job["job_level"], job["job_type"] = classify_job(job)
         result.append(job)
     response = jsonify(result)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@bp.route("/api/feed/runs")
+@login_required
+@profile_complete_required
+def feed_runs():
+    """Recent per-user cron lookup/distribution runs for the current user."""
+    conn = get_db(current_app.config["DATABASE"])
+    try:
+        feed_ready = has_user_feed(conn, current_user.id)
+        feed_count = conn.execute(
+            "SELECT COUNT(*) FROM user_jobs WHERE user_id = ?",
+            (current_user.id,),
+        ).fetchone()[0]
+        rows = conn.execute(
+            """
+            SELECT id, started_at, finished_at, status, keywords_json,
+                   levels_json, lookups_json, fetched, new_jobs, matched,
+                   delivered, new_delivered, removed, error
+            FROM user_lookup_runs
+            WHERE user_id = ?
+            ORDER BY id DESC
+            LIMIT 20
+            """,
+            (current_user.id,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    def _load(raw, fallback):
+        try:
+            value = json.loads(raw or "")
+        except (TypeError, ValueError):
+            return fallback
+        return value if isinstance(value, type(fallback)) else fallback
+
+    runs = []
+    for r in rows:
+        runs.append({
+            "id": r["id"],
+            "started_at": r["started_at"],
+            "finished_at": r["finished_at"] or "",
+            "status": r["status"],
+            "keywords": _load(r["keywords_json"], []),
+            "levels": _load(r["levels_json"], []),
+            "lookups": _load(r["lookups_json"], {}),
+            "fetched": int(r["fetched"] or 0),
+            "new_jobs": int(r["new_jobs"] or 0),
+            "matched": int(r["matched"] or 0),
+            "delivered": int(r["delivered"] or 0),
+            "new_delivered": int(r["new_delivered"] or 0),
+            "removed": int(r["removed"] or 0),
+            "error": r["error"] or "",
+        })
+    response = jsonify({
+        "ok": True,
+        "feed_ready": feed_ready,
+        "feed_count": int(feed_count or 0),
+        "runs": runs,
+    })
     response.headers["Cache-Control"] = "no-store"
     return response
 

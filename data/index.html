@@ -107,6 +107,7 @@
   .meta-item{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow-wrap:anywhere;}
   .meta-item .ic{color:var(--icon);}
   .meta-item.nodate,.meta-item.nodate .ic{color:#A4ABB3;}
+  .meta-item.new-meta,.meta-item.new-meta .ic{color:var(--green);}
   .app-tag{display:inline-flex;align-items:center;gap:6px;font-family:'PT Mono',monospace;font-size:10px;letter-spacing:0.04em;text-transform:uppercase;padding:4px 9px;border-radius:999px;border:1px solid var(--line);background:#F4F6F8;color:var(--ink-soft);white-space:nowrap;line-height:1.35;}
   .app-tag .ic{width:12px;height:12px;color:var(--icon);}
   .app-tag[data-method="unknown"]{color:var(--ink-soft);}
@@ -548,6 +549,7 @@ function renderJobs(jobs){
       ? '<a class="detail-link" href="' + detailHref + '">' + icon('file') + 'More details</a>'
       : '';
     const meta =
+      (j.is_new ? '<span class="meta-item new-meta">' + icon('clock-arrow') + 'New</span>' : '') +
       '<span class="meta-item">' + icon('building') + esc(j.company || 'Unknown company') + '</span>' +
       '<span class="meta-item">' + icon('pin') + esc(j.location || 'Location not listed') + '</span>' +
       '<span class="meta-item' + (date ? '' : ' nodate') + '">' + icon('calendar') + esc(date || 'No date') + '</span>' +

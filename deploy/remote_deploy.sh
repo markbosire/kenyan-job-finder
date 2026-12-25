@@ -43,6 +43,26 @@ else
   exit 1
 fi
 
+# Install the per-user lookup/distribution cron job (every 6h).
+CRON_PATH="/etc/cron.d/wueh"
+if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+  TMP_CRON="$(mktemp)"
+  sed -e "s|__APP_DIR__|$APP_DIR|g" -e "s|__APP_USER__|$(id -un)|g" \
+    "$APP_DIR/deploy/wueh.cron" > "$TMP_CRON"
+  chmod 644 "$TMP_CRON"
+  sudo install -m 644 -o root -g root "$TMP_CRON" "$CRON_PATH"
+  rm -f "$TMP_CRON"
+  if command -v restorecon >/dev/null 2>&1; then
+    sudo restorecon -v "$CRON_PATH" >/dev/null 2>&1 || true
+  fi
+  if command -v systemctl >/dev/null 2>&1; then
+    sudo systemctl enable --now crond >/dev/null 2>&1 || true
+  fi
+  echo "Installed per-user cron: $CRON_PATH"
+else
+  echo "Warning: could not install per-user cron without passwordless sudo" >&2
+fi
+
 # Wait for the app to come up and verify health locally.
 for i in $(seq 1 30); do
   if curl -fsS --max-time 2 http://127.0.0.1/api/health >/dev/null 2>&1; then

@@ -156,6 +156,23 @@ def matches_keywords(text, keywords):
     return _match_keyword(normalize_text(text), patterns) is not None
 
 
+def matched_keyword(text, keywords):
+    """Return the first matching query keyword for text, else None."""
+    patterns = compile_query(keywords)
+    if not patterns:
+        return None
+    return _match_keyword(normalize_text(text), patterns)
+
+
+def matched_keyword_for_job(job, keywords):
+    """Title-first keyword match for a job dict (fallback description if no title)."""
+    job = job if isinstance(job, dict) else {}
+    title = job.get("title") or ""
+    if title:
+        return matched_keyword(title, keywords)
+    return matched_keyword(job.get("description") or "", keywords)
+
+
 def job_matches_query(job, keywords, title_only=True):
     """Return True when a job's title (or fallback description) matches query.
 

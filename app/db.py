@@ -145,6 +145,38 @@ CREATE TABLE IF NOT EXISTS saved_searches (
 )
 """
 
+USER_JOBS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS user_jobs (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    url TEXT NOT NULL REFERENCES jobs(url) ON DELETE CASCADE,
+    matched_keyword TEXT,
+    delivered_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+    first_delivered_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+    is_new INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, url)
+)
+"""
+
+USER_LOOKUP_RUNS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS user_lookup_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+    finished_at TEXT,
+    status TEXT NOT NULL DEFAULT 'running',
+    keywords_json TEXT NOT NULL DEFAULT '[]',
+    levels_json TEXT NOT NULL DEFAULT '[]',
+    lookups_json TEXT NOT NULL DEFAULT '{}',
+    fetched INTEGER NOT NULL DEFAULT 0,
+    new_jobs INTEGER NOT NULL DEFAULT 0,
+    matched INTEGER NOT NULL DEFAULT 0,
+    delivered INTEGER NOT NULL DEFAULT 0,
+    new_delivered INTEGER NOT NULL DEFAULT 0,
+    removed INTEGER NOT NULL DEFAULT 0,
+    error TEXT
+)
+"""
+
 TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 PACIFIC_TIMEZONE = "America/Los_Angeles"
 
@@ -257,6 +289,8 @@ def init_db_conn(conn):
     conn.execute(USER_EXPERIENCES_SCHEMA)
     conn.execute(USER_SKILLS_SCHEMA)
     conn.execute(SAVED_SEARCHES_SCHEMA)
+    conn.execute(USER_JOBS_SCHEMA)
+    conn.execute(USER_LOOKUP_RUNS_SCHEMA)
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_user_experiences_user "
         "ON user_experiences(user_id, sort_order)"
@@ -268,6 +302,14 @@ def init_db_conn(conn):
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_saved_searches_user_updated "
         "ON saved_searches(user_id, updated_at)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_user_jobs_user_new "
+        "ON user_jobs(user_id, is_new)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_user_lookup_runs_user_started "
+        "ON user_lookup_runs(user_id, started_at DESC)"
     )
     _ai_usage_migrations(conn)
     _ai_usage_indexes(conn)

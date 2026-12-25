@@ -662,6 +662,7 @@ def store_in_sqlite(jobs, db_path):
     conn.commit()
     conn.close()
     lgr.info(f"SQLite: {counts['inserted']} new, {counts['updated']} updated in {db_path}")
+    return counts
 
 
 def _parse_relative(dp):

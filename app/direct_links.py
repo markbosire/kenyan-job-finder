@@ -1174,7 +1174,7 @@ def _empty_source_bucket():
 def resolve_database_links(db_path, force=False, dry_run=False,
                            max_workers=DEFAULT_WORKERS,
                            timeout=DEFAULT_TIMEOUT, refresh_days=REFRESH_DAYS,
-                           source=None, limit=None, log=None):
+                           source=None, limit=None, urls=None, log=None):
     """Resolve and cache direct links for jobs in ``db_path``.
 
     Public pages are fetched with no user credentials; results are cached in
@@ -1201,6 +1201,9 @@ def resolve_database_links(db_path, force=False, dry_run=False,
                     if (r["source"] or "").strip().lower() == wanted]
         else:
             rows = all_rows
+        if urls is not None:
+            wanted_urls = {str(u) for u in urls}
+            rows = [r for r in rows if r["url"] in wanted_urls]
 
         now = datetime.now(timezone.utc)
         now_str = now.strftime("%Y-%m-%dT%H:%M:%SZ")

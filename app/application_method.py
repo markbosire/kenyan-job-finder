@@ -2709,7 +2709,7 @@ def resolve_application_method(job, row=None):
 def enrich_database_methods(db_path, force=False, dry_run=False,
                             max_workers=DEFAULT_WORKERS,
                             timeout=DEFAULT_TIMEOUT, refresh_days=REFRESH_DAYS,
-                            source=None, limit=None, log=None):
+                            source=None, limit=None, urls=None, log=None):
     """Detect and cache application methods for jobs in ``db_path``.
 
     Returns aggregate stats. Rows are skipped when a fresh fingerprint-matching
@@ -2731,6 +2731,9 @@ def enrich_database_methods(db_path, force=False, dry_run=False,
         if source:
             wanted = str(source).strip().lower()
             rows = [r for r in rows if (r["source"] or "").strip().lower() == wanted]
+        if urls is not None:
+            wanted_urls = {str(u) for u in urls}
+            rows = [r for r in rows if r["url"] in wanted_urls]
         now = datetime.now(timezone.utc)
         now_str = now.strftime("%Y-%m-%dT%H:%M:%SZ")
         cutoff_normal = (now - timedelta(days=max(0, int(refresh_days)))).strftime(

@@ -51,6 +51,11 @@ python run.py --skip-jobspy        # Kenyan sources only
 python run.py --skip-kenya         # LinkedIn/JobSpy only
 python run.py --nontech --keywords "sales,marketing,accountant" --days 30
 
+# Per-user lookup + feed distribution (also scheduled every 6h)
+.venv/bin/python user_cron.py --dry-run   # preview matches, no writes
+.venv/bin/python user_cron.py             # lookup + distribute
+.venv/bin/python user_cron.py --skip-lookup  # redistribute existing pool only
+
 # 2. Start web app (loads .env; set SECRET_KEY in environment or source .env)
 set -a; . ./.env; set +a
 python api.py --port 9090
@@ -65,7 +70,7 @@ Open http://127.0.0.1:9090 — you will be redirected to sign in/register.
 
 - **CI** (`.github/workflows/ci.yml`): on pushes/PRs to `master`, installs `requirements.txt` on Python 3.13 and runs `python -m pytest -q`.
 - **Deploy** (`.github/workflows/deploy.yml`): after a successful CI run on `master` (or manual `workflow_dispatch`), rsyncs the application over SSH to the OCI Always Free server and runs `deploy/remote_deploy.sh`.
-- `deploy/remote_deploy.sh` installs/updates the Python venv, refreshes dependencies from `requirements.txt`, installs/restarts the `deploy/wueh.service` systemd unit (`api.py --host 0.0.0.0 --port 80`), and verifies `http://127.0.0.1/api/health`.
+- `deploy/remote_deploy.sh` installs/updates the Python venv, refreshes dependencies from `requirements.txt`, installs/restarts the `deploy/wueh.service` systemd unit (`api.py --host 0.0.0.0 --port 80`), installs `/etc/cron.d/wueh` from `deploy/wueh.cron` (per-user lookup + distribution every 6h), and verifies `http://127.0.0.1/api/health`.
 - Local secrets/state are never synced: `.env`, `data/jobs.db*`, `data/scanned_pages.db*`, `data/generated/`, logs and `output/` are excluded; the server keeps its own `.env` and database. `.env` must exist in the deploy directory before the first deploy.
 - Required GitHub repository secrets: `OCI_HOST`, `OCI_USER`, `OCI_SSH_KEY` (dedicated deploy private key); optional `OCI_PORT` (default 22). Optional repository variable: `DEPLOY_PATH` (default `/opt/wueh`).
 - Server prerequisites: Oracle Linux/Ubuntu user with passwordless sudo, `rsync`, Python 3.10+ and `python3 -m venv`; the deployed service needs outbound/inbound access for the web app when Cloudflare origin routing is added.
@@ -98,7 +103,21 @@ API:
 - `GET /api/profile` → `{profile: {...}, options: {job_levels: [...]}}` (`profile.completed`, `profile.missing`)
 - `PUT`/`POST /api/profile` — replace profile/experiences/skills transactionally; validates and returns `{ok, profile, completed, missing, redirect}` where `redirect` is `/` once complete else `/profile`.
 
-Data layer (`app/profile.py` + `app/db.py`): `user_profiles(user_id PK, full_name, headline, location, phone, summary, desired_jobs JSON, job_levels JSON, timestamps)`, `user_experiences(...)` and `user_skills(...)` ordered lists. This is the per-user foundation for future custom search pipelines; jobs home/UI stays gated until a complete profile exists.
+Data layer (`app/profile.py` + `app/db.py`): `user_profiles(user_id PK, full_name, headline, location, phone, summary, desired_jobs JSON, job_levels JSON, timestamps)`, `user_experiences(...)` and `user_skills(...)` ordered lists. The per-user cron uses `desired_jobs` + `job_levels` to look up and distribute each account's feed; jobs home/UI stays gated until a complete profile exists.
+
+### Per-user feed & cron
+
+`user_cron.py` (wrapper `user_cron.sh`) runs per-user lookups + distribution and is scheduled every 6 hours (`30 */6 * * *`): on the OCI server via `/etc/cron.d/wueh` installed by `deploy/remote_deploy.sh`, and locally in the user crontab alongside the existing `cron.sh` global scrape.
+
+For each account with a complete profile:
+1. **Lookup**: light requests-only search on MyJobMag (`myjobmag_client.search_myjobmag`, 1 page per desired title by default, expired detail checks capped at 12) and BrighterMonday (`scrapers.brightermonday`, 1 page per desired title). Result URLs already in the shared pool are skipped; new candidates must match the profile's desired role (+ job level) before detail verification/storage.
+2. **Store + enrich**: verified new postings are upserted into the shared `jobs` pool; direct-link resolution and application-method detection run only for those new URLs (`resolve_database_links(urls=...)`, `enrich_database_methods(urls=...)`).
+3. **Distribute**: active/listable pool jobs matching `desired_jobs` (title via shared relevance rules) and `job_levels` are written to `user_jobs(user_id, url, matched_keyword, delivered_at, first_delivered_at, is_new)`. Stale/unmatched rows are removed from the user's feed; expired/removed/unlinked GoogleJobs stay hidden. The first run backfills existing matches silently; newly discovered/matched jobs get `is_new=1` for the dashboard **New** meta marker until the next run.
+4. **Observability**: each per-user run is logged in `user_lookup_runs(id, user_id, started_at, finished_at, status, keywords_json, levels_json, lookups_json, fetched, new_jobs, matched, delivered, new_delivered, removed, error)`. `GET /api/feed/runs` returns the current user's latest 20 runs, feed readiness, and feed count.
+
+Once a user has a successful (`status='ok'`) run, `GET /api/jobs` and `GET /api/sources` are scoped to their `user_jobs` feed plus any explicit `job_status` Applied/Ignored rows (so tracked jobs stay visible while active). Before the first run, the dashboard falls back to the global active pool so new accounts can browse immediately. `GET /api/jobs` adds `feed_ready`, `matched_keyword`, `delivered_at`, `first_delivered_at`, and `is_new`.
+
+CLI: `python user_cron.py [--db ./data/jobs.db] [--days 30] [--max-pages 1] [--max-details 12] [--user-id N] [--skip-lookup] [--skip-enrich] [--dry-run] [--verbose]`. Local dry-run/actual runs verified the full loop: 4 new BrighterMonday postings were stored, enriched (`Online form`), added to the user feed with `is_new=1`, and remained stable across the next run (no duplicates; flags settle).
 
 ## Job pages & AI application kit
 
@@ -254,7 +273,7 @@ Live dry-run/apply found 8 cross-source duplicate clusters (13 rows removed, e.g
 
 ## DB schema
 
-`data/jobs.db` (WAL): `users`; `user_profiles` / `user_experiences` / `user_skills`; `saved_searches`; `jobs(url, ..., job_id, date_verified, date_source, verified_at, direct_url*, application_method*, application_method_evidence, application_method_checked_at, application_method_fingerprint)`; per-user `job_status`; `generated_documents`; `ai_usage`; plus `data/scanned_pages.db`. Details in `app/db.py` / README sections above.
+`data/jobs.db` (WAL): `users`; `user_profiles` / `user_experiences` / `user_skills`; `saved_searches`; `user_jobs` / `user_lookup_runs` (per-user distributed feed + cron run logs); `jobs(url, ..., job_id, date_verified, date_source, verified_at, direct_url*, application_method*, application_method_evidence, application_method_checked_at, application_method_fingerprint)`; per-user `job_status`; `generated_documents`; `ai_usage`; plus `data/scanned_pages.db`. Details in `app/db.py` / README sections above.
 
 ## Project structure
 
@@ -263,6 +282,8 @@ kenyan-job-finder/
 ├── api.py                  # Flask + waitress entrypoint
 ├── run.py                  # scrape → normalize → verify dates → store pipeline
 ├── maintenance.py          # date/dedupe/direct-link/method/MyJobMag sync CLI
+├── user_cron.py            # per-user lookup + feed distribution cron
+├── user_cron.sh            # cron wrapper (loads venv + .env, logs to data/user_cron.log)
 ├── myjobmag_client.py      # lightweight MyJobMag search/lookup/detail-expiry client
 ├── provider_lookups.py     # public provider lookups for GoogleJobs (Jobgether API, ...)
 ├── posting_validation.py   # posting identity/expiry/removal/challenge validation

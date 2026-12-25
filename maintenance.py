@@ -781,6 +781,35 @@ def _migrate_duplicate(conn, survivor_url, dup_url):
             )
     conn.execute("DELETE FROM job_status WHERE url = ?", (dup_url,))
 
+    # Preserve per-user distributed feed membership across dedupe merges.
+    feed_rows = conn.execute(
+        "SELECT user_id, matched_keyword, delivered_at, first_delivered_at, is_new "
+        "FROM user_jobs WHERE url = ?",
+        (dup_url,),
+    ).fetchall()
+    for row in feed_rows:
+        user_id = row[0] if not hasattr(row, "keys") else row["user_id"]
+        keyword = row[1] if not hasattr(row, "keys") else row["matched_keyword"]
+        delivered_at = row[2] if not hasattr(row, "keys") else row["delivered_at"]
+        first_at = row[3] if not hasattr(row, "keys") else row["first_delivered_at"]
+        is_new = row[4] if not hasattr(row, "keys") else row["is_new"]
+        exists = conn.execute(
+            "SELECT 1 FROM user_jobs WHERE user_id = ? AND url = ?",
+            (user_id, survivor_url),
+        ).fetchone()
+        if not exists:
+            conn.execute(
+                """
+                INSERT INTO user_jobs
+                    (user_id, url, matched_keyword, delivered_at,
+                     first_delivered_at, is_new)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (user_id, survivor_url, keyword, delivered_at, first_at,
+                 int(is_new or 0)),
+            )
+    conn.execute("DELETE FROM user_jobs WHERE url = ?", (dup_url,))
+
     # Move generated application kits if survivor has none for that user.
     docs = conn.execute(
         "SELECT id, user_id FROM generated_documents WHERE job_url = ?",
