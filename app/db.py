@@ -39,7 +39,12 @@ CREATE TABLE IF NOT EXISTS jobs (
     verified_at TEXT,
     direct_url TEXT,
     direct_url_status TEXT,
-    direct_url_resolved_at TEXT
+    direct_url_resolved_at TEXT,
+    application_method TEXT,
+    application_method_confidence REAL,
+    application_method_evidence TEXT,
+    application_method_checked_at TEXT,
+    application_method_fingerprint TEXT
 )
 """
 
@@ -210,6 +215,11 @@ def init_db_conn(conn):
         ("direct_url", "TEXT"),
         ("direct_url_status", "TEXT"),
         ("direct_url_resolved_at", "TEXT"),
+        ("application_method", "TEXT"),
+        ("application_method_confidence", "REAL"),
+        ("application_method_evidence", "TEXT"),
+        ("application_method_checked_at", "TEXT"),
+        ("application_method_fingerprint", "TEXT"),
     ):
         if column not in job_cols:
             conn.execute(f"ALTER TABLE jobs ADD COLUMN {column} {ddl}")

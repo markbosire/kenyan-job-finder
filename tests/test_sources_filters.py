@@ -162,7 +162,9 @@ def test_sources_requires_auth_and_complete_profile(client):
 
 def test_jobs_page_markup_has_tabs_filters_and_actions(client, db_path):
     register(client)
-    html = client.get("/").get_data(as_text=True)
+    index_resp = client.get("/")
+    html = index_resp.get_data(as_text=True)
+    assert "no-store" in index_resp.headers.get("Cache-Control", "")
     assert "Applied Jobs" in html
     assert "Ignored Jobs" in html
     assert "More details" in html
@@ -172,6 +174,8 @@ def test_jobs_page_markup_has_tabs_filters_and_actions(client, db_path):
     assert 'id="method-filter"' in html
     assert 'value="email"' in html and "Email CV" in html
     assert 'value="form"' in html and "Online form" in html
+    assert 'value="mixed"' in html and "Email or online" in html
+    assert 'value="unknown"' in html and "Not specified" in html
     assert 'id="remembered-list"' in html
     assert 'href="/sources"' in html
     # Sources chart/overview moved to /sources.
@@ -252,34 +256,10 @@ def test_job_detail_uses_classified_badges_and_actions(client, db_path):
     assert "Generate CV" in html
     assert "Senior" in html and "Backend" in html
     assert "Email CV" in html
+    assert "detect-note" in html
+    assert "jobs@example.com" in html
     assert "Generate CV, cover letter &amp; email" in html
     assert 'href="/sources"' in html
-
-
-def test_application_method_classification():
-    from app.classification import application_method_for, application_method_label
-    assert application_method_label("email") == "Email CV"
-    assert application_method_label("form") == "Online form"
-
-    email = [
-        "How to apply: email your application to careers@example.com with the job title in the subject line.",
-        "Interested? Send your CV to jobs@example.net and we will send you an interview pack.",
-        "To apply, send your CV quoting the job title in the subject line to the recruiter.",
-        "Send your application letter and CV to recruitment@example.org by Friday.",
-    ]
-    form = [
-        "How to apply: submit your CV in English using the form below.",
-        "To apply, send your CV and cover letter through the company's contact form.",
-        "Ready to apply? Send your application via Ashby.",
-        "Apply through the Corus International careers page: https://example.com/apply.",
-        "Apply via the platform here.",
-        "For reasonable accommodation please email access@example.com. Submit your application through our portal.",
-        "",
-    ]
-    for text in email:
-        assert application_method_for("Engineer", text) == "email", text
-    for text in form:
-        assert application_method_for("Engineer", text) == "form", text
 
 
 def test_jobs_api_exposes_application_method(client, db_path):
@@ -288,11 +268,61 @@ def test_jobs_api_exposes_application_method(client, db_path):
                description="Send your CV to jobs@example.com with subject line Backend.")
     insert_job(db_path, "https://example.com/form-job", "Frontend Engineer",
                description="Apply online using the application form.")
-    jobs = {j["url"]: j for j in client.get("/api/jobs").get_json()}
+    insert_job(db_path, "https://example.com/mixed-job", "Platform Engineer",
+               description="Apply through the company careers page or by email to jobs@example.com.")
+    insert_job(db_path, "https://example.com/unknown-job", "Data Engineer",
+               description="Build reliable distributed data pipelines.")
+    resp = client.get("/api/jobs")
+    assert "no-store" in resp.headers.get("Cache-Control", "")
+    jobs = {j["url"]: j for j in resp.get_json()}
     assert jobs["https://example.com/email-job"]["application_method"] == "email"
     assert jobs["https://example.com/email-job"]["application_method_label"] == "Email CV"
+    assert jobs["https://example.com/email-job"]["application_method_evidence"]
+    assert "jobs@example.com" in jobs["https://example.com/email-job"]["application_method_tooltip"]
     assert jobs["https://example.com/form-job"]["application_method"] == "form"
     assert jobs["https://example.com/form-job"]["application_method_label"] == "Online form"
+    assert jobs["https://example.com/mixed-job"]["application_method"] == "mixed"
+    assert jobs["https://example.com/mixed-job"]["application_method_label"] == "Email or online"
+    assert jobs["https://example.com/unknown-job"]["application_method"] == "unknown"
+    assert jobs["https://example.com/unknown-job"]["application_method_label"] == "Not specified"
+
+
+def test_jobs_api_uses_cached_method_analysis(client, db_path):
+    from app.application_method import job_fingerprint
+    import json as json_lib
+    register(client)
+    url = "https://example.com/cached-job"
+    insert_job(db_path, url, "Backend Engineer", description="Build systems")
+    job = {
+        "url": url, "title": "Backend Engineer", "description": "Build systems",
+        "direct_url": "", "direct_url_status": "",
+    }
+    evidence = [{
+        "channel": "email", "kind": "page_mailto", "source": "page",
+        "weight": 0.55, "detail": "Mailto link jobs@example.com",
+    }]
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        """UPDATE jobs SET application_method='email',
+               application_method_confidence=0.55,
+               application_method_evidence=?,
+               application_method_checked_at='2026-12-25T18:00:00Z',
+               application_method_fingerprint=?
+           WHERE url=?""",
+        (json_lib.dumps({"evidence": evidence}), job_fingerprint(job), url),
+    )
+    conn.commit()
+    conn.close()
+    listed = {j["url"]: j for j in client.get("/api/jobs").get_json()}
+    cached = listed[url]
+    assert cached["application_method"] == "email"
+    assert cached["application_method_label"] == "Email CV"
+    assert cached["application_method_evidence"] == evidence
+    assert cached["application_method_fresh"] is True
+    assert cached["application_method_checked_at"] == "2026-12-25T18:00:00Z"
+    detail = client.get("/job?url=" + url).get_data(as_text=True)
+    assert "detect-note" in detail
+    assert "Mailto link jobs@example.com" in detail
 
 
 def test_saved_searches_support_application_method_filter(app, db_path):
@@ -303,4 +333,9 @@ def test_saved_searches_support_application_method_filter(app, db_path):
     search = created.get_json()["search"]
     assert search["query"] == {"method": "email", "type": "Backend"}
     assert search["label"] == "Backend · Email CV"
+    for method, label in (("form", "Online form"), ("mixed", "Email or online"),
+                          ("unknown", "Not specified")):
+        resp = a.post("/api/saved-searches", json={"method": method})
+        assert resp.status_code == 200
+        assert resp.get_json()["search"]["label"] == label
     assert a.post("/api/saved-searches", json={"method": "bogus"}).status_code == 400

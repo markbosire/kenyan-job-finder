@@ -102,7 +102,7 @@ Data layer (`app/profile.py` + `app/db.py`): `user_profiles(user_id PK, full_nam
 
 ## Job pages & AI application kit
 
-Every job card opens `/job?url=<job url>` (login required) when clicked, via its **More details** button, or via the title. The detail page shows the full description, an application-method tag, **Generate CV** (scrolls to and runs the AI kit) and **Go to posting** (opens the resolved direct posting URL when available), plus the **Generate CV, cover letter & email** kit button.
+Every job card opens `/job?url=<job url>` (login required) when clicked, via its **More details** button, or via the title. The detail page shows the full description, an application-method badge with a short detection note, **Generate CV** (scrolls to and runs the AI kit) and **Go to posting** (opens the resolved direct posting URL when available), plus the **Generate CV, cover letter & email** kit button.
 
 - Candidate profile: **fictional placeholder** in `app/candidate_profile.py` (Amina Wanjiku, Full-Stack Software Engineer) — replace with real profile data later.
 - One AI call produces: tailored ATS-friendly CV content, tailored cover letter, and a short application email saying the CV and cover letter are attached.
@@ -125,19 +125,31 @@ Aggregator search/detail pages often add a hop before the employer/ATS posting. 
 - Google Jobs search URLs need JS/unblocked egress, so batch resolution matches them against other sources by normalized title+company (using their direct URL when resolved); unmatched ones fall back to the Google URL.
 - Fresh results are cached (`direct_url_resolved_at`) and skipped for 14 days (blocked/error retried after 1 day); `--force-links` re-resolves.
 - Jobiglo is an active source again: its public job page exposes an outbound **Apply now** link, so the resolver caches that final external destination (e.g. CampusBiz, CorporateStaffing/Palladium CSOD, BrighterMonday, LinkedIn, ATS portals) instead of sending users to the Jobiglo page first; only pages with no external link remain Jobiglo fallbacks.
-- CLI: `python maintenance.py --resolve-links [--force-links] [--link-source Source] [--link-limit N] [--workers 6] [--dry-run]`. `run.py` runs it after storing jobs and `cron.sh` also runs it daily.
+- CLI: `python maintenance.py --resolve-links [--force-links] [--link-source Source] [--link-limit N] [--workers 6] [--dry-run]`. `run.py` runs it after storing jobs and `cron.sh` also runs it daily. Application-method detection then uses these resolved URLs (`--detect-methods`).
 - Live production pass after re-adding Jobiglo (304 jobs, 14 sources): **95 resolved** direct/ATS links (incl. 9 Google cross-source matches and 48 Jobiglo outbound links), **78 already-direct source pages**, **6 blocked** (LinkedIn 429), **1 error** (stale WorkAfro 404), **124 Google Jobs search URLs** kept as fallback. Jobiglo: **48/56** resolved to external partner boards/ATS, **8 direct fallback**.
 
 **Login boundary:** the resolver does not store or replay user login sessions/cookies for third-party sites. Where a source gates apply links behind an account (e.g. BrighterMonday/Fuzu/LinkedIn sign-in), it marks the result and falls back to the public posting URL rather than bypassing the gate.
 
+### Application-method detection (server-side cache)
+
+`app/application_method.py` determines how each posting accepts applications from **actual evidence** instead of guessing from a phrase list or source name:
+
+- **Public posting pages + apply links**: visits the stored/resolved posting URL (and original source page when distinct), follows application links/buttons/iframes up to 2 hops, and inspects JobPosting JSON-LD, forms, mailto links, apply controls and embedded state (`applyUrl`, `external_url`, etc.).
+- **Structured HTML signals**: application forms are recognized by their fields (CV/resume upload, cover letter, name/email/phone) plus apply context; newsletter, search, login, question and CV-only talent-pool forms are ignored. Apply buttons/links pointing to sign-in portals still count as an online application channel. Links and forms inside related-jobs widgets, sidebars, modals and site chrome are excluded.
+- **Description/text signals**: application-purpose sentences are analyzed for explicit email instructions (email address in apply context, `mailto:`, subject-line/CV-by-email instructions), online form/portal/link instructions, and explicit **mixed** offers (`careers page or by email`). Questions, privacy/GDPR, accessibility/accommodation, fraud and advertising/promo notices, and “will be contacted only through email” notices are excluded.
+- **Obfuscated emails & expired pages**: Cloudflare Email Protection (`data-cfemail` / `/cdn-cgi/l/email-protection`) addresses are decoded before analysis. Expired/unavailable pages and bot challenge pages are skipped with status notes instead of being treated as live application evidence.
+- **Outcomes**: `email` (**Email CV**), `form` (**Online form**), `mixed` (**Email or online**) and `unknown` (**Not specified**). Unknown is reported honestly when neither the posting/links nor its description contains usable evidence. Explicit employer email instructions stay primary over generic board/ATS decoy forms (both channels remain in stored evidence).
+- **Cache columns** on `jobs`: `application_method`, `application_method_confidence`, `application_method_evidence` (JSON with evidence list, scores, inspected URLs, fetch errors/notes), `application_method_checked_at`, `application_method_fingerprint` (SHA-256 of title/description/url/direct URL/status). Fresh cached rows are skipped for 14 days (unknown retried after 2 days); description/direct-link changes invalidate the fingerprint automatically.
+- **API**: `GET /api/jobs` and `/job` expose `application_method`, `application_method_label`, `application_method_confidence`, `application_method_evidence`, `application_method_tooltip`, `application_method_checked_at` and `application_method_fresh`. Reads fall back to fast description-only analysis if a row has not been enriched yet (no network in web requests).
+- **Batch CLI / pipeline**: `python maintenance.py --detect-methods [--force-methods] [--method-source Source] [--method-limit N] [--method-workers 6] [--dry-run]`. `run.py` and `cron.sh` run it after direct-link resolution. A public-page backfill of the 304-job pool inspected pages for 172 jobs and produced **18 Email CV, 5 Email or online, 135 Online form and 146 Not specified**; examples include Cloudflare-protected Jobwebkenya emails, truncated BrighterMonday/CorporateStaffing/Jobwebkenya descriptions resolved via their detail pages, and Jobiglo mixed “careers page or by email” postings.
+
 ### Jobs dashboard, filters & saved searches
 
 - **Jobs home (`/`)** contains only the job tracker tabs, filters, and results. Tabs are **All Jobs** (unstatused), **Applied Jobs**, and **Ignored Jobs** with live counts. Each job card is clickable (whole row, title, and **More details** button) to open `/job?url=...`; the card keeps only the Applied/Ignore toggles as separate actions. Job detail carries **Generate CV** and **Go to posting** instead of the card.
-- **Filters**: search, source, location, **job level**, **job type** (Backend, Frontend, Full Stack, Mobile, DevOps / Cloud, Data, AI / ML, QA / Testing, Security, IT Support, Design / UX, Product / Project, Software Engineering, Other), and **application method** (`Email CV` / `Online form`). `job_level`, `job_type`, and `application_method` are derived per job in `app/classification.py` and included in `GET /api/jobs`; cards show a matching tag for the method and a badge on the detail page.
-- **Application-method classifier** (`application_method_for` in `app/classification.py`): lightweight offline rule/score model over the description. It labels a job `email` ("Email CV") when the description explicitly says to send a CV/application by email or with a subject line, and `form` ("Online form") when the posting points to an application form/portal/ATS or gives no email instruction (the common default). Indirect contact emails for privacy/accommodations/support are ignored.
-- **Remembered filters**: filter state is synced to URL query params (`tab`, `q`, `source`, `location`, `level`, `type`), persisted per user in `localStorage`, and distinct active queries are saved server-side so they can be restored from the **Remembered searches** chips (including across browsers).
+- **Filters**: search, source, location, **job level**, **job type** (Backend, Frontend, Full Stack, Mobile, DevOps / Cloud, Data, AI / ML, QA / Testing, Security, IT Support, Design / UX, Product / Project, Software Engineering, Other), and **application method** (`All methods`, `Email CV`, `Online form`, `Email or online`, `Not specified`). `job_level` and `job_type` are derived per job in `app/classification.py`; application methods come from the cached evidence detector in `app/application_method.py`. All are included in `GET /api/jobs`; cards show a tag with a hover reason and the detail page shows the method badge plus a short detection note. `Email CV` includes mixed email/online postings and `Online form` includes mixed postings; `Email or online` shows only mixed ones.
+- **Remembered filters**: filter state is synced to URL query params (`tab`, `q`, `source`, `location`, `level`, `type`, `method`), persisted per user in `localStorage`, and distinct active queries are saved server-side so they can be restored from the **Remembered searches** chips (including across browsers). Dashboard HTML and job API responses send `Cache-Control: no-store` so deploys are not masked by stale browser/API caches.
   - `GET /api/saved-searches` → `{searches: [{id, label, query, created_at, updated_at}]}`
-  - `POST /api/saved-searches` with filter JSON (e.g. `{q, source, location, level, type, method, tab}`) — upserts the normalized query; `method` is `email` or `form`; empty/all-default queries are rejected.
+  - `POST /api/saved-searches` with filter JSON (e.g. `{q, source, location, level, type, method, tab}`) — upserts the normalized query; `method` is `email`, `form`, `mixed` or `unknown`; empty/all-default queries are rejected.
   - `DELETE /api/saved-searches/<id>` — forget a saved search (owner only).
   - Table: `saved_searches(id, user_id, label, query_json, created_at, updated_at, UNIQUE(user_id, query_json))`, pruned to the 12 most recent per user.
 - **Sources page (`/sources`)**: shows the sources in the current run — total/earliest/latest run stats, per-source job totals + share bars, applied/ignored counts for the user, posted-date ranges, and a **View jobs** link that opens `/?source=<name>`. JSON equivalent: `GET /api/sources` → `{summary: {...}, sources: [...]}`.
@@ -221,6 +233,8 @@ python maintenance.py --dedupe                    # merge duplicates, keep repos
 python maintenance.py --prune-irrelevant          # remove non-query jobs (protects user-tracked/CV jobs)
 python maintenance.py --verify-dates --days 30      # re-check dates in existing DB
 python maintenance.py --verify-dates --days 30 --prune-stale   # also delete stale rows
+python maintenance.py --detect-methods              # detect/cache email vs online-form methods
+python maintenance.py --detect-methods --force-methods   # re-check all cached methods
 python maintenance.py --all --days 30
 ```
 
@@ -228,7 +242,7 @@ Live dry-run/apply found 8 cross-source duplicate clusters (13 rows removed, e.g
 
 ## DB schema
 
-`data/jobs.db` (WAL): `users`; `user_profiles` / `user_experiences` / `user_skills`; `saved_searches`; `jobs(url, ..., job_id, date_verified, date_source, verified_at)`; per-user `job_status`; `generated_documents`; `ai_usage`; plus `data/scanned_pages.db`. Details in `app/db.py` / README sections above.
+`data/jobs.db` (WAL): `users`; `user_profiles` / `user_experiences` / `user_skills`; `saved_searches`; `jobs(url, ..., job_id, date_verified, date_source, verified_at, direct_url*, application_method*, application_method_evidence, application_method_checked_at, application_method_fingerprint)`; per-user `job_status`; `generated_documents`; `ai_usage`; plus `data/scanned_pages.db`. Details in `app/db.py` / README sections above.
 
 ## Project structure
 
@@ -236,13 +250,14 @@ Live dry-run/apply found 8 cross-source duplicate clusters (13 rows removed, e.g
 kenyan-job-finder/
 ├── api.py                  # Flask + waitress entrypoint
 ├── run.py                  # scrape → normalize → verify dates → store pipeline
-├── maintenance.py          # detail-date verification + duplicate/repost cleanup (stdlib only)
+├── maintenance.py          # date/dedupe/direct-link/method maintenance CLI
 ├── normalize.py            # merge/dedupe + blocked source/URL filters
 ├── app/
 │   ├── __init__.py         # app factory, LoginManager, sessions
 │   ├── auth.py             # register/login/logout/me
 │   ├── profile.py          # profile data layer/validation + /profile + /api/profile + gate
-│   ├── classification.py   # derives job_level + job_type + application_method for filters
+│   ├── classification.py   # derives job_level + job_type for filters
+│   ├── application_method.py # evidence-based application-method detector + page/link cache
 │   ├── direct_links.py     # public direct-posting URL resolver + SQLite cache
 │   ├── saved_searches.py   # per-user remembered filter queries
 │   ├── routes.py           # pages, sources, jobs/status, saved searches, job detail, AI generate, artifacts
@@ -252,7 +267,7 @@ kenyan-job-finder/
 │   ├── candidate_profile.py# fictional placeholder profile
 │   └── templates/          # login.html, register.html, profile.html, job.html, sources.html (jobs home is data/index.html)
 ├── scrapers/               # 21 source scrapers + base/utils/stealth_base
-├── tests/                  # auth, profile, sources/filters, AI/rate-limit, maintenance tests
+├── tests/                  # auth, profile, sources/filters, application-method detector, AI/rate-limit, maintenance tests
 ├── context/                # scraper research/audit/lab reports
 ├── data/                   # jobs.db, generated PDFs, scanned_pages.db (gitignored)
 ├── requirements.txt

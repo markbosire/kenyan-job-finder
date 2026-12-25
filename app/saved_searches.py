@@ -58,8 +58,10 @@ def normalize_query(data):
     method = query.get("method", "")
     if method:
         method = method.lower()
-        if method not in ("email", "form"):
-            raise SavedSearchValidationError("method must be email or form")
+        if method not in ("email", "form", "mixed", "unknown"):
+            raise SavedSearchValidationError(
+                "method must be email, form, mixed or unknown"
+            )
         query["method"] = method
 
     tab = data.get("tab", "all")
@@ -94,10 +96,14 @@ def query_label(query):
         parts.append(query["source"])
     if query.get("location"):
         parts.append(query["location"])
-    if query.get("method") == "email":
-        parts.append("Email CV")
-    elif query.get("method") == "form":
-        parts.append("Online form")
+    method_labels = {
+        "email": "Email CV",
+        "form": "Online form",
+        "mixed": "Email or online",
+        "unknown": "Not specified",
+    }
+    if query.get("method") in method_labels:
+        parts.append(method_labels[query["method"]])
     if query.get("tab") == "applied":
         parts.append("Applied Jobs")
     elif query.get("tab") == "ignored":

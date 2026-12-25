@@ -19,11 +19,11 @@ from flask_login import current_user, login_required
 
 from . import ai, cv
 from .candidate_profile import CANDIDATE_PROFILE
-from .classification import (
-    JOB_TYPE_OPTIONS,
-    application_method_for,
+from .classification import JOB_TYPE_OPTIONS, classify_job
+from .application_method import (
     application_method_label,
-    classify_job,
+    application_method_tooltip,
+    resolve_application_method,
 )
 from .db import get_db, get_generated_document
 from .profile import profile_complete_required, profile_is_complete
@@ -151,7 +151,9 @@ def index():
     index_path = current_app.config["INDEX_HTML"]
     if not os.path.isfile(index_path):
         return jsonify({"error": "Dashboard not found"}), 404
-    return send_file(index_path)
+    response = send_file(index_path, max_age=0)
+    response.headers["Cache-Control"] = "no-store, max-age=0"
+    return response
 
 
 @bp.route("/sources")
@@ -203,7 +205,11 @@ def jobs():
             """
             SELECT j.url, j.title, j.company, j.location, j.date_posted,
                    j.source, j.description, j.direct_url,
-                   j.direct_url_status, s.status
+                   j.direct_url_status, j.application_method,
+                   j.application_method_confidence,
+                   j.application_method_evidence,
+                   j.application_method_checked_at,
+                   j.application_method_fingerprint, s.status
             FROM jobs j
             LEFT JOIN job_status s
                    ON j.url = s.url AND s.user_id = ?
@@ -216,7 +222,7 @@ def jobs():
 
     result = []
     for r in rows:
-        job = {
+        raw_job = {
             "url": r["url"],
             "title": r["title"],
             "company": r["company"],
@@ -225,16 +231,38 @@ def jobs():
             "source": r["source"],
             "description": r["description"],
             "status": r["status"],
-            "direct_url": r["direct_url"] or r["url"],
+            "direct_url": r["direct_url"] or "",
             "direct_url_status": r["direct_url_status"] or "",
-            "direct_url_resolved": bool(r["direct_url"] and r["direct_url"] != r["url"]),
         }
+        analysis = resolve_application_method(raw_job, r)
+        evidence = analysis.get("evidence") or []
+        method = analysis.get("method") or "unknown"
+        job = dict(raw_job)
+        job.update({
+            "direct_url": raw_job["direct_url"] or raw_job["url"],
+            "direct_url_resolved": bool(
+                raw_job["direct_url"]
+                and raw_job["direct_url"] != raw_job["url"]
+            ),
+            "job_level": "",
+            "job_type": "",
+            "application_method": method,
+            "application_method_label": application_method_label(method),
+            "application_method_confidence": float(
+                analysis.get("confidence") or 0.0
+            ),
+            "application_method_evidence": evidence,
+            "application_method_tooltip": application_method_tooltip(
+                evidence, method
+            ),
+            "application_method_checked_at": analysis.get("checked_at"),
+            "application_method_fresh": bool(analysis.get("fresh")),
+        })
         job["job_level"], job["job_type"] = classify_job(job)
-        method = application_method_for(job["title"], job["description"])
-        job["application_method"] = method
-        job["application_method_label"] = application_method_label(method)
         result.append(job)
-    return jsonify(result)
+    response = jsonify(result)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @bp.route("/api/saved-searches", methods=["GET", "POST"])
@@ -377,7 +405,11 @@ def job_detail():
                 """
                 SELECT j.url, j.title, j.company, j.location, j.date_posted,
                        j.source, j.description, j.direct_url,
-                       j.direct_url_status, s.status
+                       j.direct_url_status, j.application_method,
+                       j.application_method_confidence,
+                       j.application_method_evidence,
+                       j.application_method_checked_at,
+                       j.application_method_fingerprint, s.status
                 FROM jobs j
                 LEFT JOIN job_status s
                        ON j.url = s.url AND s.user_id = ?
@@ -400,7 +432,7 @@ def job_detail():
             404,
         )
 
-    job = {
+    raw_job = {
         "url": row["url"],
         "title": row["title"],
         "company": row["company"],
@@ -409,13 +441,30 @@ def job_detail():
         "source": row["source"],
         "description": row["description"],
         "status": row["status"],
-        "direct_url": row["direct_url"] or row["url"],
+        "direct_url": row["direct_url"] or "",
         "direct_url_status": row["direct_url_status"] or "",
     }
+    analysis = resolve_application_method(raw_job, row)
+    evidence = analysis.get("evidence") or []
+    method = analysis.get("method") or "unknown"
+    job = dict(raw_job)
+    job.update({
+        "direct_url": raw_job["direct_url"] or raw_job["url"],
+        "job_level": "",
+        "job_type": "",
+        "application_method": method,
+        "application_method_label": application_method_label(method),
+        "application_method_confidence": float(
+            analysis.get("confidence") or 0.0
+        ),
+        "application_method_evidence": evidence,
+        "application_method_tooltip": application_method_tooltip(
+            evidence, method
+        ),
+        "application_method_checked_at": analysis.get("checked_at"),
+        "application_method_fresh": bool(analysis.get("fresh")),
+    })
     job["job_level"], job["job_type"] = classify_job(job)
-    method = application_method_for(job["title"], job["description"])
-    job["application_method"] = method
-    job["application_method_label"] = application_method_label(method)
     user = _current_user_payload()
     return render_template(
         "job.html",

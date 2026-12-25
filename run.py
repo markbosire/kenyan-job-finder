@@ -777,6 +777,13 @@ def main():
     except Exception as e:
         lgr.warning("Direct-link resolution skipped: %s", e)
 
+    # Detect/cache application method evidence (posting pages + descriptions).
+    try:
+        from app.application_method import enrich_database_methods
+        enrich_database_methods('./data/jobs.db', log=lgr)
+    except Exception as e:
+        lgr.warning("Application-method detection skipped: %s", e)
+
     t_elapsed = time.perf_counter() - t_start
     source_counts = {}
     for job in merged:

@@ -109,6 +109,8 @@
   .meta-item.nodate,.meta-item.nodate .ic{color:#A4ABB3;}
   .app-tag{display:inline-flex;align-items:center;gap:6px;font-family:'PT Mono',monospace;font-size:10px;letter-spacing:0.04em;text-transform:uppercase;padding:4px 9px;border-radius:999px;border:1px solid var(--line);background:#F4F6F8;color:var(--ink-soft);white-space:nowrap;line-height:1.35;}
   .app-tag .ic{width:12px;height:12px;color:var(--icon);}
+  .app-tag[data-method="unknown"]{color:var(--ink-soft);}
+  .app-tag[title]{cursor:help;}
   .job-desc{font-family:'IBM Plex Sans',sans-serif;font-size:13px;line-height:1.7;color:var(--ink-soft);margin-top:14px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
   .job-bottom{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;margin-top:20px;}
   .job-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
@@ -195,6 +197,7 @@
   <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3l10 18H2zM12 10v5M12 18h.01"/></symbol>
   <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></symbol>
   <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></symbol>
   <symbol id="i-clock-arrow" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/></symbol>
 </svg>
 <header class="navbar">
@@ -251,6 +254,8 @@
           <option value="">All methods</option>
           <option value="email">Email CV</option>
           <option value="form">Online form</option>
+          <option value="mixed">Email or online</option>
+          <option value="unknown">Not specified</option>
         </select>
       </div>
       <div class="field field-actions">
@@ -280,6 +285,8 @@ const PAGE_SIZE = 10;
 const LEVEL_ORDER = ['Internship','Entry level','Junior','Mid level','Senior','Lead / Principal','Manager','Director / Executive'];
 const TYPE_ORDER = ['Backend','Frontend','Full Stack','Mobile','DevOps / Cloud','Data','AI / ML','QA / Testing','Security','IT Support','Design / UX','Product / Project','Software Engineering','Other'];
 const DEFAULT_STATE = { tab: 'all', q: '', source: 'all', location: '', level: '', type: '', method: '' };
+const METHOD_VALUES = ['email', 'form', 'mixed', 'unknown'];
+const METHOD_LABELS = { email: 'Email CV', form: 'Online form', mixed: 'Email or online', unknown: 'Not specified' };
 const STORAGE_PREFIX = 'wueh.jobs.filters.';
 
 let JOBS = [];
@@ -361,7 +368,22 @@ function sanitizeState(){
   state.source = state.source && state.source !== 'all' && sources.has(state.source) ? state.source : 'all';
   state.level = state.level && levels.has(state.level) ? state.level : '';
   state.type = state.type && types.has(state.type) ? state.type : '';
-  state.method = (state.method === 'email' || state.method === 'form') ? state.method : '';
+  state.method = METHOD_VALUES.indexOf(state.method) !== -1 ? state.method : '';
+}
+
+function methodForJob(job){
+  return METHOD_VALUES.indexOf(job && job.application_method) !== -1 ? job.application_method : 'unknown';
+}
+
+function methodLabelForJob(job){
+  const method = methodForJob(job);
+  return (job && job.application_method_label) || METHOD_LABELS[method];
+}
+
+function methodIcon(method){
+  if (method === 'email' || method === 'mixed') return 'mail';
+  if (method === 'form') return 'file';
+  return 'info';
 }
 
 function stateHasFilterFields(){
@@ -518,8 +540,9 @@ function renderJobs(jobs){
     const titleHtml = detailHref
       ? '<a href="' + detailHref + '">' + esc(j.title || 'Untitled') + '</a>'
       : esc(j.title || 'Untitled');
-    const method = (j.application_method === 'email') ? 'email' : 'form';
-    const methodLabel = j.application_method_label || (method === 'email' ? 'Email CV' : 'Online form');
+    const method = methodForJob(j);
+    const methodLabel = methodLabelForJob(j);
+    const methodTip = j.application_method_tooltip || '';
     const moreDetailsHtml = detailHref
       ? '<a class="detail-link" href="' + detailHref + '">' + icon('file') + 'More details</a>'
       : '';
@@ -529,7 +552,7 @@ function renderJobs(jobs){
       '<span class="meta-item' + (date ? '' : ' nodate') + '">' + icon('calendar') + esc(date || 'No date') + '</span>' +
       (j.job_level ? '<span class="meta-item">' + icon('chart') + esc(j.job_level) + '</span>' : '') +
       (j.job_type ? '<span class="meta-item">' + icon('bolt') + esc(j.job_type) + '</span>' : '') +
-      '<span class="app-tag" data-method="' + method + '">' + icon(method === 'email' ? 'mail' : 'file') + esc(methodLabel) + '</span>';
+      '<span class="app-tag" data-method="' + method + '"' + (methodTip ? ' title="' + esc(methodTip) + '"' : '') + '>' + icon(methodIcon(method)) + esc(methodLabel) + '</span>';
     return '<article class="job-row" data-detail-href="' + (detailHref || '') + '">' +
       '<div class="job-top"><div class="job-title">' + titleHtml + '</div>' +
       '<div class="job-source">' + icon('globe') + esc(j.source || 'Unknown') + '</div></div>' +
@@ -553,13 +576,18 @@ function applyFilters(options){
   const search = state.q.trim().toLowerCase();
   const location = state.location.trim().toLowerCase();
   const filtered = JOBS.filter(function(j){
-    const text = [j.title, j.company, j.description, j.location, j.source, j.job_level, j.job_type, j.application_method_label].join(' ').toLowerCase();
+    const text = [j.title, j.company, j.description, j.location, j.source, j.job_level, j.job_type, methodLabelForJob(j)].join(' ').toLowerCase();
     if (search && text.indexOf(search) === -1) return false;
     if (state.source !== 'all' && j.source !== state.source) return false;
     if (location && (j.location || '').toLowerCase().indexOf(location) === -1) return false;
     if (state.level && j.job_level !== state.level) return false;
     if (state.type && j.job_type !== state.type) return false;
-    if (state.method && j.application_method !== state.method) return false;
+    if (state.method){
+      const jobMethod = methodForJob(j);
+      if (state.method === 'email' && jobMethod !== 'email' && jobMethod !== 'mixed') return false;
+      if (state.method === 'form' && jobMethod !== 'form' && jobMethod !== 'mixed') return false;
+      if (state.method !== 'email' && state.method !== 'form' && jobMethod !== state.method) return false;
+    }
     const s = j.status || '';
     if (state.tab === 'applied' && s !== 'applied') return false;
     if (state.tab === 'ignored' && s !== 'ignored') return false;

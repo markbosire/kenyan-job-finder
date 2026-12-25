@@ -16,6 +16,7 @@ Usage:
     python maintenance.py --prune-irrelevant [--keywords "..."] [--dry-run]
     python maintenance.py --dedupe [--repost-window-days 21] [--dry-run]
     python maintenance.py --resolve-links [--force-links] [--dry-run]
+    python maintenance.py --detect-methods [--force-methods] [--dry-run]
     python maintenance.py --all --days 30
 """
 from __future__ import annotations
@@ -36,6 +37,7 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 import requests
 
 from app.db import get_db, init_db_conn
+from app.application_method import enrich_database_methods
 from app.direct_links import resolve_database_links
 from relevance import DEFAULT_KEYWORDS, filter_relevant_database
 
@@ -944,6 +946,16 @@ def main():
                         help="Limit --resolve-links to N jobs")
     parser.add_argument("--link-workers", type=int, default=DEFAULT_WORKERS,
                         help="Workers for --resolve-links")
+    parser.add_argument("--detect-methods", action="store_true",
+                        help="Detect/cache application methods (email vs online form)")
+    parser.add_argument("--force-methods", action="store_true",
+                        help="Re-check application methods even if cached")
+    parser.add_argument("--method-source", default=None,
+                        help="Limit --detect-methods to one source name")
+    parser.add_argument("--method-limit", type=int, default=None,
+                        help="Limit --detect-methods to N jobs")
+    parser.add_argument("--method-workers", type=int, default=DEFAULT_WORKERS,
+                        help="Workers for --detect-methods")
     parser.add_argument("--prune-irrelevant", action="store_true",
                         help="Delete jobs whose titles do not match --keywords")
     parser.add_argument("--keywords", default=DEFAULT_KEYWORDS,
@@ -970,7 +982,8 @@ def main():
     do_verify = args.verify_dates or args.all
     do_dedupe = args.dedupe or args.all
     do_links = args.resolve_links or args.all
-    if not (do_verify or do_dedupe or do_prune or do_links):
+    do_methods = args.detect_methods or args.all
+    if not (do_verify or do_dedupe or do_prune or do_links or do_methods):
         parser.print_help()
         return
 
@@ -1000,6 +1013,13 @@ def main():
             limit=args.link_limit, log=lgr,
         )
         print("Direct links:", json.dumps(stats, sort_keys=True))
+    if do_methods:
+        stats = enrich_database_methods(
+            args.db, force=args.force_methods, dry_run=args.dry_run,
+            source=args.method_source, limit=args.method_limit,
+            max_workers=args.method_workers, log=lgr,
+        )
+        print("Application methods:", json.dumps(stats, sort_keys=True))
 
 
 if __name__ == "__main__":

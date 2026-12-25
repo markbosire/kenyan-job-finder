@@ -68,6 +68,8 @@
   .badge.status-ignored{color:var(--ink-soft);border-color:var(--line-strong);background:#EEF0F2;}
   .detail-meta-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:16px;}
   .detail-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:16px;}
+  .detect-note{display:flex;align-items:flex-start;gap:7px;margin-top:12px;font-family:'PT Mono',monospace;font-size:10.5px;line-height:1.55;color:var(--ink-soft);max-width:860px;overflow-wrap:anywhere;}
+  .detect-note .ic{color:var(--icon);margin-top:3px;}
   .detail-link{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.02em;padding:7px 14px;border-radius:5px;background:var(--green-soft);color:var(--green);border:1px solid var(--green);cursor:pointer;white-space:nowrap;transition:background 0.15s,color 0.15s;}
   .detail-link:hover:not(:disabled){background:var(--green);color:#fff;}
   .detail-link:focus-visible{outline:2px solid var(--green);outline-offset:2px;}
@@ -77,6 +79,7 @@
   .open-link:focus-visible{outline:2px solid var(--green);outline-offset:2px;}
   .open-link[data-dest]::after{content:attr(data-dest);position:absolute;left:0;bottom:calc(100% + 8px);z-index:40;display:block;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:6px 9px;border-radius:4px;background:var(--ink);color:#fff;font-family:'PT Mono',monospace;font-size:10px;font-weight:400;letter-spacing:0.02em;line-height:1.35;opacity:0;visibility:hidden;transform:translateY(2px);transition:opacity 0.12s ease,transform 0.12s ease,visibility 0.12s;pointer-events:none;box-shadow:0 4px 12px rgba(18,24,31,0.16);}
   .open-link[data-dest]:hover::after,.open-link[data-dest]:focus-visible::after{opacity:1;visibility:visible;transform:translateY(0);}
+  @media(max-width:700px){.open-link[data-dest]::after{display:none;}}
   .description{margin-top:26px;padding-top:24px;border-top:1px solid var(--line);font-family:'IBM Plex Sans',sans-serif;font-size:14px;line-height:1.75;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;max-width:920px;}
   .description.empty-desc{color:var(--ink-soft);font-style:italic;}
 
@@ -151,6 +154,7 @@
   <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></symbol>
   <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8M8 17h5"/></symbol>
   <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></symbol>
 </svg>
 {% set ex = existing or {} %}
 {% set job_url = (job.url or '') if job else '' %}
@@ -207,7 +211,7 @@
           {% if job and job.job_level %}<span class="badge level"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg>{{ job.job_level }}</span>{% endif %}
           {% if job and job.job_type %}<span class="badge type"><svg class="ic" aria-hidden="true"><use href="#i-bolt"/></svg>{{ job.job_type }}</span>{% endif %}
           {% if job and job.application_method %}
-          <span class="badge method"><svg class="ic" aria-hidden="true"><use href="#{{ 'i-mail' if job.application_method == 'email' else 'i-file' }}"/></svg>{{ job.application_method_label }}</span>
+          <span class="badge method"{% if job.application_method_tooltip %} title="{{ job.application_method_tooltip }}"{% endif %}><svg class="ic" aria-hidden="true"><use href="#{% if job.application_method == 'email' or job.application_method == 'mixed' %}i-mail{% elif job.application_method == 'form' %}i-file{% else %}i-info{% endif %}"/></svg>{{ job.application_method_label }}</span>
           {% endif %}
           {% if job_status == 'applied' %}<span class="badge status-applied">Applied</span>{% elif job_status == 'ignored' %}<span class="badge status-ignored">Ignored</span>{% endif %}
         </div>
@@ -221,6 +225,9 @@
         <a class="open-link" id="go-to-posting" href="{{ direct_url }}" target="_blank" rel="noopener noreferrer" data-dest="{{ dest_label }}" aria-label="Go to posting: {{ dest_label }} (opens in a new tab)"><svg class="ic" aria-hidden="true"><use href="#i-external"/></svg>Go to posting</a>
         {% endif %}
       </div>
+      {% if job and job.application_method %}
+      <div class="detect-note"{% if job.application_method_tooltip %} title="{{ job.application_method_tooltip }}"{% endif %}><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg><span>Application method: {{ job.application_method_label }}{% if job.application_method_tooltip %} — {{ job.application_method_tooltip }}{% endif %}</span></div>
+      {% endif %}
       {% if job and job.description %}
       <div class="description">{{ job.description }}</div>
       {% else %}

@@ -1,0 +1,419 @@
+import json
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import app.application_method as am  # noqa: E402
+from app.db import get_db, init_db, init_db_conn  # noqa: E402
+
+
+def _cf_hex(email, key=0x42):
+    data = bytes([key]) + bytes(ord(ch) ^ key for ch in email)
+    return data.hex()
+
+
+def _method_for_description(text):
+    result = am.description_method_result({"description": text})
+    return result["method"]
+
+
+def test_description_detection_email_form_mixed_unknown():
+    email_texts = [
+        "How to apply: email your application to careers@example.com with the job title in the subject line.",
+        "Interested? Send your CV to jobs@example.net.",
+        "To apply, send your CV quoting the job title in the subject line to the recruiter.",
+        "Kindly send your application letter, CV and cover letter to vacancies@example.org by Friday.",
+        "Applications should be sent to the email provided.",
+    ]
+    for text in email_texts:
+        assert _method_for_description(text) == "email", text
+
+    form_texts = [
+        "How to apply: submit your CV in English using the form below.",
+        "To apply, send your CV and cover letter through the company's contact form.",
+        "Ready to apply? Send your application via Ashby.",
+        "Apply through the Corus International careers page: https://example.com/apply.",
+        "Apply via the platform here.",
+        "Apply online using the application form.",
+        "Apply now",
+        "Submit your CV and Application on Company Website: Click Here",
+    ]
+    for text in form_texts:
+        assert _method_for_description(text) == "form", text
+
+    mixed_texts = [
+        "Applications close on 12 December 2026 via the careers page or by email to the recruiter.",
+        "Apply through the company's careers page or by email by Friday.",
+        "Apply online using the form below or email your CV to jobs@example.com.",
+    ]
+    for text in mixed_texts:
+        assert _method_for_description(text) == "mixed", text
+
+    unknown_texts = [
+        "",
+        "Build reliable distributed systems with Python and Kafka.",
+        "Apply software engineering principles when designing services.",
+        "Additional benefits may apply depending on the location.",
+        "Please submit your CV in English.",
+        "For reasonable accommodation please email access@example.com.",
+        "Successful candidates will be contacted only through email ending with @example.com.",
+        "Email us at vacancies@example.com for your advert/promo to be featured in this section.",
+        "Read our privacy policy or email privacy@example.com for data protection requests.",
+        "For questions email careers@example.com.",
+    ]
+    for text in unknown_texts:
+        assert _method_for_description(text) == "unknown", text
+
+
+def test_description_email_notice_and_accessibility_do_not_leak():
+    result = am.analyze_text(
+        "We will then email you a link to complete your application on the hiring platform.",
+        source="description",
+    )
+    assert am._decide_method(result["evidence"])[0] == "form"
+    assert not any(
+        ev["channel"] == "email" for ev in result["evidence"]
+    )
+
+
+def test_html_mailto_and_application_form_detection():
+    html = """
+    <html><body>
+      <h1>Backend Engineer</h1>
+      <p>How to apply: send your CV to <a href="mailto:careers@acme.com">careers@acme.com</a>.</p>
+      <form id="application-form" action="/apply" method="post">
+        <label for="name">Full name</label><input id="name" name="name">
+        <label for="email">Email</label><input id="email" type="email" name="email">
+        <label for="cv">Upload CV</label><input id="cv" type="file" name="resume">
+        <button type="submit">Submit application</button>
+      </form>
+    </body></html>
+    """
+    result = am.analyze_html(html, "https://example.com/jobs/1")
+    channels = {ev["channel"] for ev in result["evidence"]}
+    assert "email" in channels and "form" in channels
+    assert any(ev["kind"] == "page_application_form" for ev in result["evidence"])
+    # Explicit email instructions stay primary even when a board/widget form
+    # is also present; both channels remain in the evidence list.
+    assert am._decide_method(result["evidence"])[0] == "email"
+
+
+def test_cloudflare_email_decode_and_negative_context():
+    email = "careers@onfonmobile.com"
+    hx = _cf_hex(email)
+    html = f"""
+    <html><body><h1>Cloud Engineer</h1>
+      <p>Method of Application</p>
+      <p>Send your CV to
+        <a class="__cf_email__" data-cfemail="{hx}"
+           href="/cdn-cgi/l/email-protection">[email&#160;protected]</a> Subject line: Cloud Engineer</p>
+    </body></html>
+    """
+    result = am.analyze_html(html, "https://jobwebkenya.com/jobs/cloud-engineer/")
+    assert am._decide_method(result["evidence"])[0] == "email"
+    cf_ev = [ev for ev in result["evidence"] if ev["kind"] == "page_cfemail"]
+    assert cf_ev and cf_ev[0]["email"] == email
+
+    # Accessibility/accommodation contacts must be ignored (even with CF encoding).
+    hr_hex = _cf_hex("hr@example.com", key=0x17)
+    html2 = f"""
+    <html><body><p>Persons with disabilities who need accommodation in the
+      application process can email
+      <a data-cfemail="{hr_hex}" href="/cdn-cgi/l/email-protection">[email protected]</a>
+      for support.</p></body></html>
+    """
+    result2 = am.analyze_html(html2, "https://example.com/job/2")
+    assert am._decide_method(result2["evidence"])[0] != "email"
+
+
+def test_html_jsonld_and_ignored_non_application_forms():
+    html = """
+    <html><head>
+      <script type="application/ld+json">
+      {"@context":"https://schema.org","@type":"JobPosting","title":"Dev",
+       "applicationContact":{"@type":"ContactPoint","email":"jobs@acme.com"}}
+      </script>
+    </head><body><h1>Dev</h1></body></html>
+    """
+    result = am.analyze_html(html, "https://example.com/job/1")
+    assert am._decide_method(result["evidence"])[0] == "email"
+    assert any(ev["kind"] == "jsonld_application_contact" for ev in result["evidence"])
+
+    # Newsletter and CV-only upload/talent-pool widgets are not application forms.
+    newsletter = """
+    <html><body><form>
+      <input type="email" name="email" placeholder="Email">
+      <button type="submit">Subscribe to newsletter</button>
+    </form></body></html>
+    """
+    r1 = am.analyze_html(newsletter, "https://example.com/job/1")
+    assert am._decide_method(r1["evidence"])[0] == "unknown"
+
+    cv_only = """
+    <html><body><form action="/cv/upload">
+      <input type="hidden" name="source_job_id" value="123">
+      <input type="file" name="cv">
+      <button type="submit">Upload my CV</button>
+    </form></body></html>
+    """
+    r2 = am.analyze_html(cv_only, "https://example.com/job/1")
+    assert am._decide_method(r2["evidence"])[0] == "unknown"
+
+
+def test_html_jsonld_description_apply_link_and_expired_page():
+    html = """
+    <html><head>
+      <script type="application/ld+json">
+      {"@context":"https://schema.org","@type":"JobPosting","title":"Dev",
+       "description":"<p>Apply for this job: <a href='https://apply.workable.com/acme/j/ABC/apply/'>Apply</a></p>"}
+      </script>
+    </head><body><div id="root">Loading...</div></body></html>
+    """
+    result = am.analyze_html(html, "https://jobs.workable.com/view/abc")
+    assert any(c["url"].startswith("https://apply.workable.com") for c in result["candidates"])
+    assert am._decide_method(result["evidence"])[0] == "form"
+
+    expired_html = """
+    <html><body><h1>Frontend Developer</h1>
+      <div>This job is no longer available. It expired on 22/12/2026.</div>
+      <button>Apply now</button>
+    </body></html>
+    """
+    expired = am.analyze_html(expired_html, "https://ke.jobiglo.com/job-x")
+    assert expired["expired"] is True
+    assert expired["evidence"] == []
+
+
+def test_page_expired_result_is_skipped(monkeypatch):
+    calls = []
+
+    def fake_fetch(url, timeout=None, session=None):
+        calls.append(url)
+        return {
+            "error": "", "url": url, "status": 200, "final_url": url,
+            "html": "<html><body><div>Application deadline has expired</div>"
+                    "<button>Apply now</button></body></html>",
+        }
+
+    monkeypatch.setattr(am, "fetch_page", fake_fetch)
+    job = {
+        "url": "https://example.com/job/expired", "title": "Dev",
+        "description": "", "direct_url": "", "direct_url_status": "",
+    }
+    result = am.detect_application_method(job, fetch=True, session=object())
+    assert result["method"] == "unknown"
+    assert any("Expired" in note for note in result["notes"])
+    assert calls == ["https://example.com/job/expired"]
+
+
+def test_detection_follows_apply_link_to_application_form(monkeypatch):
+    pages = {
+        "https://jobs.example/listing": """
+            <html><body><h1>Backend Engineer</h1>
+            <p>Build APIs and services.</p>
+            <a href="https://ats.example/apply/1">Apply now</a>
+            </body></html>
+        """,
+        "https://ats.example/apply/1": """
+            <html><body><h1>Apply: Backend Engineer</h1>
+            <form action="/submit" method="post">
+              <input name="first_name" placeholder="First name">
+              <input name="last_name" placeholder="Last name">
+              <input name="email" type="email" placeholder="Email">
+              <input name="resume" type="file">
+              <button type="submit">Submit application</button>
+            </form></body></html>
+        """,
+    }
+
+    def fake_fetch(url, timeout=None, session=None):
+        html = pages.get(url, "")
+        return {
+            "error": "" if html else "http_404", "url": url,
+            "status": 200 if html else 404, "final_url": url, "html": html,
+        }
+
+    monkeypatch.setattr(am, "fetch_page", fake_fetch)
+    job = {
+        "url": "https://jobs.example/listing",
+        "title": "Backend Engineer",
+        "description": "Build APIs and services.",
+        "direct_url": "",
+        "direct_url_status": "",
+    }
+    result = am.detect_application_method(job, fetch=True, session=object())
+    assert result["method"] == "form"
+    assert "https://ats.example/apply/1" in result["inspected_urls"]
+    assert any(
+        ev["kind"] == "page_application_form"
+        and ev.get("page_url") == "https://ats.example/apply/1"
+        for ev in result["evidence"]
+    )
+    assert am.application_method_tooltip(result["evidence"], "form")
+
+
+def test_detection_falls_back_to_description_when_page_blocked(monkeypatch):
+    def fake_fetch(url, timeout=None, session=None):
+        return {
+            "error": "http_403", "url": url, "status": 403,
+            "final_url": url, "html": "",
+        }
+
+    monkeypatch.setattr(am, "fetch_page", fake_fetch)
+    job = {
+        "url": "https://example.com/job/1", "title": "Dev",
+        "description": "Send your CV to jobs@example.com with the job title as the subject line.",
+        "direct_url": "", "direct_url_status": "",
+    }
+    result = am.detect_application_method(job, fetch=True, session=object())
+    assert result["method"] == "email"
+    assert result["fetch_errors"] == ["https://example.com/job/1:http_403"]
+    assert "jobs@example.com" in am.application_method_tooltip(
+        result["evidence"], "email"
+    )
+
+
+def test_resolve_application_method_uses_fresh_cache_and_invalidates():
+    job = {
+        "url": "https://example.com/job/1", "title": "Dev",
+        "description": "Send your CV to jobs@example.com.",
+        "direct_url": "", "direct_url_status": "",
+    }
+    fallback = am.resolve_application_method(job, None)
+    assert fallback["method"] == "email"
+    assert fallback["fresh"] is False
+
+    fp = am.job_fingerprint(job)
+    evidence = [{
+        "channel": "form", "kind": "page_application_form", "source": "page",
+        "weight": 0.64, "detail": "Application form (file upload)",
+    }]
+    row = {
+        "application_method": "form",
+        "application_method_confidence": 0.64,
+        "application_method_evidence": json.dumps({
+            "method": "form", "evidence": evidence,
+            "inspected_urls": ["https://example.com/job/1"],
+        }),
+        "application_method_fingerprint": fp,
+        "application_method_checked_at": "2026-12-25T18:00:00Z",
+    }
+    fresh = am.resolve_application_method(job, row)
+    assert fresh["method"] == "form"
+    assert fresh["label"] == "Online form"
+    assert fresh["fresh"] is True
+    assert fresh["evidence"] == evidence
+
+    changed = dict(job, description="Build data pipelines.")
+    stale = am.resolve_application_method(changed, row)
+    assert stale["fresh"] is False
+    assert stale["method"] == "unknown"
+    assert stale["label"] == "Not specified"
+
+
+def _make_methods_db(tmp_path):
+    path = str(tmp_path / "jobs.db")
+    init_db(path)
+    conn = get_db(path)
+    try:
+        init_db_conn(conn)
+        conn.execute(
+            """INSERT INTO jobs (url, title, company, source, description,
+                   first_seen, last_seen)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            ("https://example.com/a", "Dev A", "Acme", "Test", "Apply online", "t", "t"),
+        )
+        conn.execute(
+            """INSERT INTO jobs (url, title, company, source, description,
+                   first_seen, last_seen)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            ("https://example.com/b", "Dev B", "Beta", "Test", "Email CV to jobs@beta.com", "t", "t"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return path
+
+
+def test_enrich_database_methods_caches_and_refreshes(monkeypatch, tmp_path):
+    db_path = _make_methods_db(tmp_path)
+    calls = []
+
+    def fake_detect(job, fetch=True, timeout=None, session=None):
+        calls.append(job["url"])
+        method = "email" if "Email CV" in job["description"] else "form"
+        return {
+            "method": method,
+            "confidence": 0.6,
+            "scores": {"email": 0.6 if method == "email" else 0.0,
+                       "form": 0.6 if method == "form" else 0.0, "mixed": 0.0},
+            "evidence": [{
+                "channel": method, "kind": "page_test", "source": "page",
+                "weight": 0.6, "detail": f"Detected {method}",
+            }],
+            "inspected_urls": ["https://example.com/page"],
+            "fetch_errors": [],
+            "notes": [],
+            "fingerprint": am.job_fingerprint(job),
+        }
+
+    monkeypatch.setattr(am, "detect_application_method", fake_detect)
+
+    stats = am.enrich_database_methods(db_path, max_workers=2)
+    assert stats["checked"] == 2
+    assert stats["updated"] == 2
+    assert stats["by_method"] == {"email": 1, "form": 1, "mixed": 0, "unknown": 0}
+    assert sorted(calls) == ["https://example.com/a", "https://example.com/b"]
+
+    conn = get_db(db_path)
+    try:
+        rows = {r["url"]: dict(r) for r in conn.execute(
+            "SELECT url, application_method, application_method_confidence, "
+            "application_method_evidence, application_method_fingerprint "
+            "FROM jobs"
+        )}
+    finally:
+        conn.close()
+    assert rows["https://example.com/a"]["application_method"] == "form"
+    assert rows["https://example.com/b"]["application_method"] == "email"
+    assert rows["https://example.com/b"]["application_method_confidence"] == 0.6
+    stored = json.loads(rows["https://example.com/b"]["application_method_evidence"])
+    assert stored["method"] == "email"
+    assert stored["evidence"][0]["detail"] == "Detected email"
+
+    # Fresh cache: nothing re-fetched.
+    calls.clear()
+    stats2 = am.enrich_database_methods(db_path, max_workers=2)
+    assert stats2["checked"] == 0
+    assert stats2["skipped_cached"] == 2
+    assert calls == []
+
+    # Changing a description invalidates only that row's fingerprint.
+    conn = get_db(db_path)
+    try:
+        conn.execute(
+            "UPDATE jobs SET description=? WHERE url=?",
+            ("Apply via the application form", "https://example.com/b"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    stats3 = am.enrich_database_methods(db_path, max_workers=1)
+    assert stats3["checked"] == 1
+    assert stats3["skipped_cached"] == 1
+    assert calls == ["https://example.com/b"]
+
+    # force re-checks every row; dry_run performs analysis but no writes.
+    calls.clear()
+    stats4 = am.enrich_database_methods(
+        db_path, force=True, max_workers=2, dry_run=True
+    )
+    assert stats4["checked"] == 2
+    assert stats4["updated"] == 0
+    assert sorted(calls) == ["https://example.com/a", "https://example.com/b"]
