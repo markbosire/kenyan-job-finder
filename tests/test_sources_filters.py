@@ -62,14 +62,18 @@ def register(client, email="ada@example.com", complete=True):
 
 
 def insert_job(db_path, url, title, source="TestBoard", location="Nairobi",
-               date_posted="2026-12-20", description="Build systems", last_seen="2026-12-25T08:00:00"):
+               date_posted="2026-12-20", description="Build systems",
+               last_seen="2026-12-25T08:00:00", direct_url="",
+               direct_url_status=""):
     init_db(db_path)
     conn = sqlite3.connect(db_path)
     conn.execute(
         """INSERT INTO jobs
-           (url, job_id, title, company, location, date_posted, source, description, first_seen, last_seen)
-           VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (url, title, "Acme", location, date_posted, source, description, last_seen, last_seen),
+           (url, job_id, title, company, location, date_posted, source, description,
+            first_seen, last_seen, direct_url, direct_url_status)
+           VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (url, title, "Acme", location, date_posted, source, description, last_seen,
+         last_seen, direct_url, direct_url_status),
     )
     conn.commit()
     conn.close()
@@ -99,7 +103,9 @@ def test_job_level_and_type_classification():
 
 def test_jobs_api_includes_level_and_type(client, db_path):
     register(client)
-    insert_job(db_path, "https://example.com/1", "Senior Backend Engineer", source="GoogleJobs")
+    insert_job(db_path, "https://example.com/1", "Senior Backend Engineer",
+               source="GoogleJobs", direct_url="https://example.com/posting/1",
+               direct_url_status="resolved")
     insert_job(db_path, "https://example.com/2", "Junior Frontend Developer", source="Fuzu")
     jobs = client.get("/api/jobs").get_json()
     by_url = {j["url"]: j for j in jobs}
@@ -113,11 +119,13 @@ def test_sources_page_and_api(db_path, app):
     register_c = app.test_client()
     assert register(register_c, email="sources@example.com").status_code == 201
     insert_job(db_path, "https://example.com/1", "Senior Backend Engineer", source="GoogleJobs",
-               date_posted="2026-12-01", last_seen="2026-12-25T08:00:00")
+               date_posted="2026-12-01", last_seen="2026-12-25T08:00:00",
+               direct_url="https://example.com/posting/1", direct_url_status="resolved")
     insert_job(db_path, "https://example.com/2", "Junior Frontend Developer", source="Fuzu",
                date_posted="2026-12-10", last_seen="2026-12-25T08:00:00")
     insert_job(db_path, "https://example.com/3", "Data Engineer", source="GoogleJobs",
-               date_posted="2026-12-05", last_seen="2026-12-25T08:00:00")
+               date_posted="2026-12-05", last_seen="2026-12-25T08:00:00",
+               direct_url="https://example.com/posting/3", direct_url_status="resolved")
 
     assert register_c.post(
         "/api/status", json={"url": "https://example.com/1", "status": "applied"}
@@ -351,8 +359,31 @@ def test_job_detail_hides_unresolved_search_engine_posting_link(client, db_path)
     assert 'id="go-to-posting"' not in html
     assert 'id="posting-unavailable"' in html
     assert "Posting link unavailable" in html
+    jobs = client.get("/api/jobs").get_json()
+    assert all(j["url"] != url for j in jobs)
+    assert client.get("/api/sources").get_json()["summary"]["total_jobs"] == 0
     assert is_search_results_url(url) is True
     assert is_search_results_url("https://example.com/jobs/1") is False
+
+
+def test_googlejobs_without_posting_link_is_hidden_from_list_and_sources(client, db_path):
+    register(client)
+    unlinked = "https://www.google.com/search?q=Dev+Acme&ibp=htl;jobs&docid=unlinked"
+    blocked = "https://www.google.com/search?q=Dev+Beta&ibp=htl;jobs&docid=blocked"
+    linked = "https://www.google.com/search?q=Dev+Gamma&ibp=htl;jobs&docid=linked"
+    direct = "https://example.com/jobs/direct"
+    insert_job(db_path, unlinked, "Senior Backend Engineer", source="GoogleJobs")
+    insert_job(db_path, blocked, "Platform Engineer", source="GoogleJobs",
+               direct_url_status="blocked")
+    insert_job(db_path, linked, "Full Stack Engineer", source="GoogleJobs",
+               direct_url="https://example.com/ats/123", direct_url_status="resolved")
+    insert_job(db_path, direct, "Data Engineer", source="BrighterMonday")
+    listed = {j["url"] for j in client.get("/api/jobs").get_json()}
+    assert listed == {linked, direct}
+    payload = client.get("/api/sources").get_json()
+    assert payload["summary"]["total_jobs"] == 2
+    source_counts = {s["name"]: s["count"] for s in payload["sources"]}
+    assert source_counts == {"GoogleJobs": 1, "BrighterMonday": 1}
 
 def test_job_detail_and_api_reflect_expired_posting(client, db_path):
     register(client)

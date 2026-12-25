@@ -39,9 +39,18 @@ bp = Blueprint("main", __name__)
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_GENERATED_DIR = os.path.join(REPO_ROOT, "data", "generated")
-# Dead postings stay in the DB for history/detail links but are not listed as
-# active jobs or counted on the Sources page.
-HIDDEN_POSTING_STATUSES = ("expired", "removed")
+# Dead postings and GoogleJobs rows without a resolved real posting link stay
+# in the DB for history/retry/detail links but are not listed as active jobs
+# or counted on the Sources page.
+def _visible_jobs_sql(alias=""):
+    prefix = (alias + ".") if alias else ""
+    return (
+        f"COALESCE({prefix}direct_url_status, '') NOT IN ('expired', 'removed')"
+        " AND ("
+        f"LOWER(REPLACE(COALESCE({prefix}source, ''), ' ', '')) != 'googlejobs'"
+        f" OR (COALESCE({prefix}direct_url_status, '') = 'resolved'"
+        f" AND COALESCE({prefix}direct_url, '') != ''))"
+    )
 
 
 def _generated_dir():
@@ -91,18 +100,18 @@ def _sources_payload(db_path, user_id):
     conn = get_db(db_path)
     try:
         totals = conn.execute(
-            """
+            f"""
             SELECT COUNT(*) AS total_jobs,
                    COUNT(DISTINCT COALESCE(NULLIF(source, ''), 'Unknown')) AS source_count,
                    MIN(NULLIF(date_posted, '')) AS earliest,
                    MAX(NULLIF(date_posted, '')) AS latest,
                    MAX(last_seen) AS run_at
             FROM jobs
-            WHERE COALESCE(NULLIF(direct_url_status, ''), '') NOT IN ('expired', 'removed')
+            WHERE {_visible_jobs_sql()}
             """
         ).fetchone()
         rows = conn.execute(
-            """
+            f"""
             SELECT COALESCE(NULLIF(j.source, ''), 'Unknown') AS source,
                    COUNT(*) AS jobs,
                    SUM(CASE WHEN s.status = 'applied' THEN 1 ELSE 0 END) AS applied,
@@ -113,7 +122,7 @@ def _sources_payload(db_path, user_id):
             FROM jobs j
             LEFT JOIN job_status s
                    ON s.url = j.url AND s.user_id = ?
-            WHERE COALESCE(j.direct_url_status, '') NOT IN ('expired', 'removed')
+            WHERE {_visible_jobs_sql('j')}
             GROUP BY COALESCE(NULLIF(j.source, ''), 'Unknown')
             ORDER BY jobs DESC, source COLLATE NOCASE ASC
             """,
@@ -208,7 +217,7 @@ def jobs():
     conn = get_db(current_app.config["DATABASE"])
     try:
         rows = conn.execute(
-            """
+            f"""
             SELECT j.url, j.title, j.company, j.location, j.date_posted,
                    j.source, j.description, j.direct_url,
                    j.direct_url_status, j.application_method,
@@ -219,7 +228,7 @@ def jobs():
             FROM jobs j
             LEFT JOIN job_status s
                    ON j.url = s.url AND s.user_id = ?
-            WHERE COALESCE(j.direct_url_status, '') NOT IN ('expired', 'removed')
+            WHERE {_visible_jobs_sql('j')}
             ORDER BY j.last_seen DESC, j.date_posted DESC
             """,
             (current_user.id,),
