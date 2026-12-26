@@ -165,7 +165,15 @@ class BrighterMonday(ScraperBase):
         lgr.info(f"Scraping {self.name}")
 
         seen_urls = {}
-        queries = list(dict.fromkeys(self.keywords)) if self.keywords else []
+        search_terms = self.config.get('brightermonday_search_keywords')
+        if search_terms:
+            if isinstance(search_terms, str):
+                search_terms = search_terms.split(',')
+            queries = list(dict.fromkeys(
+                str(q).strip() for q in search_terms if str(q).strip()
+            ))
+        else:
+            queries = list(dict.fromkeys(self.keywords)) if self.keywords else []
         # Bound per-keyword pagination; stop after 3 pages without a new
         # query-relevant result.
         try:

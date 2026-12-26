@@ -471,18 +471,37 @@ def test_online_lookup_uses_capped_desired_titles(tmp_path, monkeypatch):
         "job_levels": ["Entry level", "Mid level"],
     }
     searches = []
-    bm_profiles = []
+    bm_searches = []
+    bm_profile_desired = []
     monkeypatch.setattr(
         user_cron, "search_myjobmag",
         lambda query, **kw: searches.append(query) or [],
     )
     monkeypatch.setattr(
         user_cron, "lookup_brightermonday",
-        lambda prof, **kw: bm_profiles.append(list(prof["desired_jobs"])) or [],
+        lambda prof, **kw: (
+            bm_searches.append(list(kw.get("search_keywords") or []))
+            or bm_profile_desired.append(list(prof["desired_jobs"])) or []
+        ),
     )
     user_cron._lookup_profiles(
         db_path, [profile], days_limit=30, max_pages=1, max_details=12,
         max_lookup_keywords=5,
     )
-    assert searches == titles[:5]
-    assert bm_profiles == [titles[:5]]
+    expected = [titles[0], titles[6], titles[12], titles[18], titles[24]]
+    assert searches == expected
+    assert bm_searches == [expected]
+    # Card filtering still uses the full desired-title list.
+    assert bm_profile_desired == [titles]
+
+    # Manual --keywords override replaces the online search terms while
+    # leaving profile matching untouched.
+    searches.clear()
+    bm_searches.clear()
+    user_cron._lookup_profiles(
+        db_path, [profile], days_limit=30, max_pages=1, max_details=12,
+        max_lookup_keywords=5,
+        lookup_keywords=["Research Intern", "Policy Intern", "Research Intern"],
+    )
+    assert searches == ["Research Intern", "Policy Intern"]
+    assert bm_searches == [["Research Intern", "Policy Intern"]]
