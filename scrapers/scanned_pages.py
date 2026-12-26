@@ -8,7 +8,9 @@ DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'data', 'scan
 
 def _get_conn():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
+    conn.execute("PRAGMA busy_timeout = 30000")
+    conn.execute("PRAGMA journal_mode = WAL")
     conn.execute('''
         CREATE TABLE IF NOT EXISTS scanned_pages (
             scraper TEXT NOT NULL,

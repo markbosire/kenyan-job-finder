@@ -9,6 +9,7 @@ Usage:
 """
 import argparse
 import importlib
+import json
 import logging
 import os
 import random
@@ -88,10 +89,16 @@ def parse_args():
     parser = argparse.ArgumentParser(description='Wueh!')
     parser.add_argument('--keywords', '-kw', type=str, default=DEFAULT_KEYWORDS,
                         help='Comma-separated keywords to filter jobs')
+    parser.add_argument('--keywords-file', type=str, default=None,
+                        help='JSON list of keywords (avoids comma-containing titles)')
     parser.add_argument('--days', '-d', type=int, default=30,
                         help='Only keep jobs posted within this many days (default 30; 0 = no filter)')
     parser.add_argument('--output', '-o', type=str, default='./data',
                         help='Output directory for results')
+    parser.add_argument('--db', type=str, default='./data/jobs.db',
+                        help='SQLite DB path (normal store mode)')
+    parser.add_argument('--dump-json', type=str, default=None,
+                        help='Write merged jobs JSON here and exit before DB store/postprocessing (worker mode)')
     parser.add_argument('--skip-jobspy', action='store_true',
                         help='Skip JobSpy scrapers (only Kenya scrapers)')
     parser.add_argument('--skip-kenya', action='store_true',
@@ -426,7 +433,8 @@ def run_jobspy_scrapers(keywords, days, location='Kenya', max_results=300,
         return None
 
     _install_jobspy_kenya_country()
-    kw_list = [k.strip() for k in str(keywords).split(',') if k.strip()]
+    from relevance import split_keywords
+    kw_list = split_keywords(keywords)
     search_term = ' OR '.join(kw_list) if kw_list else 'software developer'
     hours_old = days * 24 if days > 0 else None
     try:
@@ -714,91 +722,127 @@ def filter_by_days(jobs, days):
     return filtered
 
 
-def main():
-    args = parse_args()
-    os.makedirs(args.output, exist_ok=True)
+def scrape_jobs(keywords, days=30, output='./data', skip_jobspy=False,
+                skip_kenya=False, nontech=False, skip_verify=False, log=None):
+    """Run every configured source for one keyword set, returning merged jobs.
 
+    This is the reusable per-user scrape pipeline: all Kenya scrapers plus
+    JobSpy/LinkedIn, merge, relevance gate, date verification and day window.
+    No DB writes happen here; the caller stores/isolates results.
+    """
+    log = log or lgr
+    from relevance import split_keywords, filter_relevant_jobs
+    kw_list = split_keywords(keywords)
+    os.makedirs(output, exist_ok=True)
     t_start = time.perf_counter()
-    lgr.info("=" * 50)
-    lgr.info("Wueh!")
-    lgr.info(f"Keywords: {args.keywords}")
-    lgr.info(f"Days filter: {args.days}")
-    lgr.info(f"Output: {args.output}")
-    lgr.info("=" * 50)
+    log.info("=" * 50)
+    log.info("Wueh! scrape start")
+    log.info("Keywords (%d): %s", len(kw_list), ", ".join(kw_list))
+    log.info("Days filter: %s", days)
+    log.info("Output: %s", output)
+    log.info("=" * 50)
 
     config = {
-        'output_path': args.output,
-        'keywords': args.keywords,
-        'days_limit': args.days,
+        'output_path': output,
+        'keywords': kw_list,
+        'days_limit': days,
         'delay': True,
         'delay_range': {'min_delay': 1, 'max_delay': 4},
-        'pickle_path': os.path.join(args.output, 'kenya_scrape.pkl'),
+        'pickle_path': os.path.join(output, 'kenya_scrape.pkl'),
         'max_pages': 10,
     }
 
-    lgr.info("Running Kenya scrapers sequentially (headless, no CDP Chrome required)...")
     kenya_jobs = []
-    if not args.skip_kenya:
-        kenya_jobs = run_kenya_scrapers(config, nontech=args.nontech)
+    if not skip_kenya:
+        log.info("Running all Kenya scrapers (headless, no CDP Chrome required)...")
+        kenya_jobs = run_kenya_scrapers(config, nontech=nontech)
 
     jobspy_df = None
-    if not args.skip_jobspy:
-        lgr.info("Running JobSpy scrapers...")
-        jobspy_df = run_jobspy_scrapers(args.keywords, args.days)
+    if not skip_jobspy:
+        log.info("Running JobSpy/LinkedIn scrapers...")
+        jobspy_df = run_jobspy_scrapers(kw_list, days)
 
     if jobspy_df is None:
         import pandas as pd
         jobspy_df = pd.DataFrame()
-    lgr.info(f"Scraping done: {len(kenya_jobs)} Kenya jobs + {len(jobspy_df)} JobSpy jobs")
+    log.info("Scraping done: %d Kenya jobs + %d JobSpy jobs",
+             len(kenya_jobs), len(jobspy_df))
 
     from normalize import merge_and_dedupe
     merged = merge_and_dedupe(kenya_jobs, jobspy_df)
 
-    # Central per-source relevance gate: boards' own searches are loose, so
-    # only jobs whose title matches the query (with safe role synonyms) pass.
-    merged, relevance_stats = filter_relevant_jobs(merged, args.keywords, log=lgr)
-    lgr.info(f"Relevance stats: {relevance_stats}")
+    merged, relevance_stats = filter_relevant_jobs(merged, kw_list, log=log)
+    log.info("Relevance stats: %s", relevance_stats)
 
-    if not args.skip_verify and merged:
+    if not skip_verify and merged:
         from maintenance import verify_jobs
-        lgr.info(f"Following detail links to verify actual dates for {len(merged)} jobs...")
+        log.info("Following detail links to verify actual dates for %d jobs...", len(merged))
         merged, verify_stats = verify_jobs(
-            merged, days_limit=args.days, max_workers=6, log=lgr
+            merged, days_limit=days, max_workers=6, log=log
         )
-        lgr.info(f"Verified dates: {verify_stats}")
+        log.info("Verified dates: %s", verify_stats)
 
-    merged = filter_by_days(merged, args.days)
+    merged = filter_by_days(merged, days)
+    log.info("Scrape finished in %.1fs: %d jobs", time.perf_counter() - t_start, len(merged))
+    return merged
 
-    store_in_sqlite(merged, './data/jobs.db')
+
+def main():
+    args = parse_args()
+    os.makedirs(args.output, exist_ok=True)
+
+    if args.keywords_file:
+        with open(args.keywords_file, "r", encoding="utf-8") as fh:
+            keywords = json.load(fh)
+        if not isinstance(keywords, list):
+            keywords = [str(keywords)]
+    else:
+        keywords = args.keywords
+
+    merged = scrape_jobs(
+        keywords,
+        days=args.days,
+        output=args.output,
+        skip_jobspy=args.skip_jobspy,
+        skip_kenya=args.skip_kenya,
+        nontech=args.nontech,
+        skip_verify=args.skip_verify,
+        log=lgr,
+    )
+
+    if args.dump_json:
+        with open(args.dump_json, "w", encoding="utf-8") as fh:
+            json.dump(merged, fh, ensure_ascii=False, default=str)
+        lgr.info("Dumped %d merged jobs to %s", len(merged), args.dump_json)
+        return
+
+    store_in_sqlite(merged, args.db)
 
     # Cache public direct posting links for jobs missing them (no logins used).
     try:
         from app.direct_links import resolve_database_links
-        resolve_database_links('./data/jobs.db', log=lgr)
+        resolve_database_links(args.db, log=lgr)
     except Exception as e:
         lgr.warning("Direct-link resolution skipped: %s", e)
 
     # Detect/cache application method evidence (posting pages + descriptions).
     try:
         from app.application_method import enrich_database_methods
-        enrich_database_methods('./data/jobs.db', log=lgr)
+        enrich_database_methods(args.db, log=lgr)
     except Exception as e:
         lgr.warning("Application-method detection skipped: %s", e)
 
-    t_elapsed = time.perf_counter() - t_start
     source_counts = {}
     for job in merged:
         s = job.get('source', 'Unknown')
         source_counts[s] = source_counts.get(s, 0) + 1
-
     print()
     print("=" * 50)
     print(f"  Total unique jobs: {len(merged)}")
-    print(f"  Time: {t_elapsed:.1f}s")
     print("  Per source:")
     for src, cnt in sorted(source_counts.items(), key=lambda x: -x[1]):
         print(f"    {src}: {cnt}")
-    print(f"  API:  python api.py --db ./data/jobs.db")
+    print(f"  DB: {args.db}")
     print("=" * 50)
 
 

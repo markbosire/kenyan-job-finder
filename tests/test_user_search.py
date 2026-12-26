@@ -1,0 +1,233 @@
+import json
+import sqlite3
+import sys
+import threading
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import user_search  # noqa: E402
+from app.db import get_db, init_db  # noqa: E402
+from app.user_jobs import list_complete_profiles  # noqa: E402
+
+
+def _insert_job(conn, url, title, source="TestBoard"):
+    now = "2026-12-27T00:00:00Z"
+    conn.execute(
+        """INSERT INTO jobs
+           (url, title, company, location, date_posted, source, description,
+            first_seen, last_seen, direct_url_status)
+           VALUES (?, ?, 'Acme', 'Nairobi', '2026-12-26', ?, 'desc', ?, ?, NULL)""",
+        (url, title, source, now, now),
+    )
+
+
+def _seed_user(conn, email, desired_jobs, levels):
+    conn.execute(
+        "INSERT INTO users (email, name, password_hash) VALUES (?, 'Test', 'x')",
+        (email,),
+    )
+    uid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+    conn.execute(
+        """INSERT INTO user_profiles
+           (user_id, full_name, location, desired_jobs, job_levels)
+           VALUES (?, 'Test User', 'Nairobi, Kenya', ?, ?)""",
+        (uid, json.dumps(desired_jobs), json.dumps(levels)),
+    )
+    conn.execute(
+        "INSERT INTO user_experiences (user_id, job_title, company, is_current) "
+        "VALUES (?, 'Researcher', 'Org', 1)",
+        (uid,),
+    )
+    conn.execute(
+        "INSERT INTO user_skills (user_id, name) VALUES (?, 'Research')", (uid,)
+    )
+    return uid
+
+
+def test_user_search_parallel_scrapes_isolated_keywords_and_distributes(
+    tmp_path, monkeypatch
+):
+    db_path = str(tmp_path / "jobs.db")
+    init_db(db_path)
+    conn = get_db(db_path)
+    try:
+        policy_id = _seed_user(
+            conn, "grace@example.com",
+            ["Research Assistant", "Policy Analyst", "Programme Officer",
+             "ESG Analyst", "Communications Officer"],
+            ["Entry level", "Mid level"],
+        )
+        tech_id = _seed_user(
+            conn, "mark@example.com",
+            ["Software Engineer", "Backend Developer", "Python Developer"],
+            ["Mid level", "Senior"],
+        )
+        _insert_job(conn, "https://ex.test/existing-policy",
+                    "Policy Analyst", source="BrighterMonday")
+        conn.commit()
+    finally:
+        conn.close()
+
+    barrier = threading.Barrier(2)
+    calls = {}
+    calls_lock = threading.Lock()
+
+    def fake_worker(user_id, keywords, days, db_path, log_dir,
+                    skip_verify, skip_jobspy, skip_kenya, timeout):
+        # Both users must actually be scraping at the same time.
+        barrier.wait(timeout=5)
+        with calls_lock:
+            calls[user_id] = {
+                "keywords": list(keywords),
+                "thread": threading.current_thread().name,
+            }
+        if user_id == policy_id:
+            return [
+                {"url": "https://ex.test/new-policy",
+                 "title": "Research Assistant", "company": "KIPPRA",
+                 "source": "Fuzu", "description": "Research role"},
+                {"url": "https://ex.test/shared",
+                 "title": "Programme Officer", "company": "UN",
+                 "source": "Jobiglo", "description": "Programme role"},
+            ], ""
+        return [
+            {"url": "https://ex.test/new-tech",
+             "title": "Backend Engineer", "company": "Acme",
+             "source": "BrighterMonday", "description": "APIs"},
+            {"url": "https://ex.test/shared",
+             "title": "Programme Officer", "company": "UN",
+             "source": "Jobiglo", "description": "Programme role"},
+        ], ""
+
+    enrich_calls = []
+    monkeypatch.setattr(user_search, "_run_scrape_worker", fake_worker)
+    monkeypatch.setattr(
+        user_search, "_resolve_and_classify_new",
+        lambda db_path, new_urls=None, log=None:
+            enrich_calls.append(set(new_urls or ())) or {},
+    )
+    stats = user_search.run_user_search(
+        db_path, days=30, max_keywords=5, workers=2, enrich=True,
+    )
+    assert stats["checked_users"] == 2
+    assert stats["new_jobs_stored"] == 3
+    assert set(calls) == {policy_id, tech_id}
+    # Each user's scrape uses only its own profile keywords (spread selection).
+    assert set(calls[policy_id]["keywords"]) <= {
+        "Research Assistant", "Policy Analyst", "Programme Officer",
+        "ESG Analyst", "Communications Officer",
+    }
+    assert set(calls[tech_id]["keywords"]) <= {
+        "Software Engineer", "Backend Developer", "Python Developer",
+    }
+    assert not set(calls[policy_id]["keywords"]) & set(calls[tech_id]["keywords"])
+    assert calls[policy_id]["thread"] != calls[tech_id]["thread"]
+    assert enrich_calls == [{
+        "https://ex.test/new-policy",
+        "https://ex.test/shared",
+        "https://ex.test/new-tech",
+    }]
+
+    conn = get_db(db_path)
+    try:
+        urls = {r[0] for r in conn.execute("SELECT url FROM jobs").fetchall()}
+        assert urls == {
+            "https://ex.test/existing-policy",
+            "https://ex.test/new-policy",
+            "https://ex.test/new-tech",
+            "https://ex.test/shared",
+        }
+        runs = {
+            r["user_id"]: dict(r) for r in conn.execute(
+                "SELECT * FROM user_lookup_runs"
+            ).fetchall()
+        }
+        assert set(runs) == {policy_id, tech_id}
+        assert runs[policy_id]["status"] == "ok"
+        assert runs[tech_id]["status"] == "ok"
+        assert runs[policy_id]["fetched"] == 2
+        assert runs[tech_id]["fetched"] == 2
+        assert runs[policy_id]["new_jobs"] == 2  # shared attributed to policy
+        assert runs[tech_id]["new_jobs"] == 1
+        assert json.loads(runs[policy_id]["lookups_json"]) == {
+            "Fuzu": 1, "Jobiglo": 1,
+        }
+        assert json.loads(runs[tech_id]["lookups_json"]) == {
+            "BrighterMonday": 1, "Jobiglo": 1,
+        }
+        assert runs[policy_id]["matched"] == 3
+        assert runs[tech_id]["matched"] == 1
+
+        policy_feed = {
+            r["url"]: dict(r) for r in conn.execute(
+                "SELECT * FROM user_jobs WHERE user_id = ?", (policy_id,)
+            ).fetchall()
+        }
+        tech_feed = {
+            r["url"]: dict(r) for r in conn.execute(
+                "SELECT * FROM user_jobs WHERE user_id = ?", (tech_id,)
+            ).fetchall()
+        }
+        assert set(policy_feed) == {
+            "https://ex.test/existing-policy", "https://ex.test/new-policy",
+            "https://ex.test/shared",
+        }
+        assert policy_feed["https://ex.test/new-policy"]["is_new"] == 1
+        assert policy_feed["https://ex.test/shared"]["is_new"] == 1
+        assert policy_feed["https://ex.test/existing-policy"]["is_new"] == 0
+        assert set(tech_feed) == {"https://ex.test/new-tech"}
+        assert tech_feed["https://ex.test/new-tech"]["is_new"] == 1
+    finally:
+        conn.close()
+
+
+def test_user_search_records_worker_error_without_crashing_other_user(
+    tmp_path, monkeypatch
+):
+    db_path = str(tmp_path / "jobs.db")
+    init_db(db_path)
+    conn = get_db(db_path)
+    try:
+        uid1 = _seed_user(conn, "a@example.com", ["Research Assistant"],
+                          ["Entry level"])
+        uid2 = _seed_user(conn, "b@example.com", ["Software Engineer"],
+                          ["Mid level"])
+        conn.commit()
+    finally:
+        conn.close()
+
+    def fake_worker(user_id, keywords, days, db_path, log_dir,
+                    skip_verify, skip_jobspy, skip_kenya, timeout):
+        if user_id == uid1:
+            return [], "scraper exited 1"
+        return [
+            {"url": "https://ex.test/ok", "title": "Software Engineer",
+             "company": "Acme", "source": "Work.ke", "description": "APIs"}
+        ], ""
+
+    monkeypatch.setattr(user_search, "_run_scrape_worker", fake_worker)
+    monkeypatch.setattr(user_search, "_resolve_and_classify_new", lambda **kw: {})
+    stats = user_search.run_user_search(
+        db_path, max_keywords=3, workers=2, enrich=False,
+    )
+    by_user = {u["user_id"]: u for u in stats["users"]}
+    assert by_user[uid1]["status"] == "error"
+    assert "exited 1" in by_user[uid1]["error"]
+    assert by_user[uid2]["status"] == "ok"
+    assert by_user[uid2]["matched"] == 1
+    conn = get_db(db_path)
+    try:
+        r1 = conn.execute(
+            "SELECT status, error FROM user_lookup_runs WHERE user_id = ?",
+            (uid1,),
+        ).fetchone()
+        assert r1["status"] == "error"
+        assert "exited 1" in r1["error"]
+        assert conn.execute(
+            "SELECT COUNT(*) FROM user_jobs WHERE user_id = ?", (uid2,)
+        ).fetchone()[0] == 1
+    finally:
+        conn.close()
