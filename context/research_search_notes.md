@@ -99,3 +99,21 @@ limit raised to 300). Added policy job-type categories: **Politics & Elections**
 Development**, **Customer Service & Success**, and expanded **International
 Relations** (foreign policy, diplomacy, embassy/delegation/treaty/mediation)
 and **Communications & Advocacy** (press officer/correspondent).
+
+## Full-source search architecture + Grace run (2026-12-27)
+
+- Replaced scheduled lightweight-only lookup with `user_search.py`: each complete
+  profile gets an isolated `run.py` all-source subprocess (31 Kenya scrapers +
+  JobSpy/LinkedIn) using only its own 20 spread profile keywords; users run in
+  parallel (ThreadPoolExecutor + independent temp dirs/logs). Parent stores
+  merged jobs, enriches new URLs and redistributes user feeds; run stats logged
+  in `user_lookup_runs`. Scheduled twice daily at 05:30/17:30 UTC via
+  `deploy/wueh.cron`; local crontab updated too.
+- Grace full-source run: 450 Kenya + 50 LinkedIn -> 28 relevant -> 26 verified
+  -> 24 new stored -> feed 88 jobs across 6 sources (BrighterMonday 42,
+  MyJobMag 36, Jobiglo 5, KenyaMoja 2, Fuzu 2, LinkedIn 1; 21 new). New policy
+  job types populated: Sales & Business Development 14, Operations & Admin 8.
+- Browser-dependent sources failed on OCI due missing Chromium/camoufox:
+  GoogleJobs, UNICEF, WhatJobs, ReliefWeb; all other sources were invoked
+  (some returned 0/relevance-dropped: CorporateStaffing, CodingKenya, Ashby,
+  Workday etc.). Local has Playwright browser availability depending on host.
