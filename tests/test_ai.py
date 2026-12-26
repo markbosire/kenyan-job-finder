@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app import ai, create_app, db  # noqa: E402
+from app import ai, create_app, cv, db  # noqa: E402
 from app.db import init_db  # noqa: E402
 
 
@@ -1491,3 +1491,73 @@ def test_load_env_parser_reads_file_without_overriding(tmp_path, monkeypatch):
     finally:
         for key in ("KJF_TEST_B", "KJF_TEST_C", "GEMINI_API_KEY"):
             os.environ.pop(key, None)
+
+def test_ai_prompts_keep_volunteering_out_of_work_experience():
+    messages = ai.build_messages(job_dict("https://example.com/jobs/vol-1"))
+    system = messages[0]["content"]
+    user = messages[1]["content"]
+    assert messages[0]["role"] == "system"
+    assert "NEVER place volunteering" in system
+    assert "cv.experience" in system
+    assert "cv.volunteer" in system
+    assert "Never put volunteer roles" in user
+    assert '"volunteer": [' in user
+    assert "Volunteer Experience" in user
+
+
+def test_cv_keeps_volunteer_roles_separate_and_moves_misplaced_entries(tmp_path):
+    raw = copy.deepcopy(SAMPLE_PAYLOAD["cv"])
+    raw["volunteer"] = [
+        {
+            "title": "Volunteer",
+            "organization": "Champions for SDGs",
+            "location": "Nairobi, Kenya",
+            "dates": "Dec 2024 - Present",
+            "bullets": ["Ran community outreach on the SDGs."],
+        }
+    ]
+    # Simulate a model ignoring the prompt and putting a volunteer role under
+    # experience; a paid "Volunteer Coordinator" role must not be moved.
+    raw["experience"].append(
+        {
+            "title": "Volunteer",
+            "company": "Community Cleanup Trust",
+            "location": "Nairobi, Kenya",
+            "dates": "Jan 2024 - Mar 2024",
+            "bullets": ["Supported weekend cleanups."],
+        }
+    )
+    raw["experience"].append(
+        {
+            "title": "Volunteer Coordinator",
+            "company": "Acme Nonprofit",
+            "location": "Nairobi, Kenya",
+            "dates": "2022 - 2023",
+            "bullets": ["Coordinated volunteer programmes."],
+        }
+    )
+    data = cv.normalize_cv_data(raw)
+    exp_titles = [item["title"] for item in data["experience"]]
+    vol_titles = [item["title"] for item in data["volunteer"]]
+    assert "Volunteer" not in exp_titles
+    assert "Volunteer Coordinator" in exp_titles
+    assert vol_titles.count("Volunteer") == 2
+    assert "Champions for SDGs" in [v["company"] for v in data["volunteer"]]
+    assert "Community Cleanup Trust" in [v["company"] for v in data["volunteer"]]
+
+    text = cv.build_cv_text(data)
+    experience_part = text.split("\nEXPERIENCE\n", 1)[1].split(
+        "\nVOLUNTEER EXPERIENCE\n", 1
+    )[0]
+    volunteer_part = text.split("\nVOLUNTEER EXPERIENCE\n", 1)[1].split(
+        "\nEDUCATION\n", 1
+    )[0]
+    assert "Champions for SDGs" not in experience_part
+    assert "Community Cleanup Trust" not in experience_part
+    assert "Volunteer Coordinator" in experience_part
+    assert "Champions for SDGs" in volunteer_part
+    assert "Community Cleanup Trust" in volunteer_part
+
+    pdf_path = tmp_path / "cv.pdf"
+    cv.render_cv_pdf(data, str(pdf_path))
+    assert pdf_path.read_bytes().startswith(b"%PDF")

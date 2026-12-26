@@ -305,6 +305,22 @@ def _normalize_certifications(raw):
     return _clean_lines(raw)
 
 
+_VOLUNTEER_TITLE_RE = re.compile(
+    r"^(?:volunteer(?:ing)?(?:\s+(?:work|experience|role))?"
+    r"|volunteer\s*[-\u2013\u2014:,].*)$",
+    re.I,
+)
+
+
+def _looks_like_volunteer_role(item):
+    """Catch generic volunteer entries the model misplaced under experience.
+
+    Deliberately does not match paid roles such as "Volunteer Coordinator" or
+    "Volunteer Manager".
+    """
+    return bool(_VOLUNTEER_TITLE_RE.match(_text(item.get("title")).strip()))
+
+
 def normalize_cv_data(raw):
     """Normalize LLM-produced CV JSON into the renderer's canonical shape."""
     if not isinstance(raw, dict):
@@ -312,6 +328,25 @@ def normalize_cv_data(raw):
     summary = _text(_first(raw, ("summary", "professional_summary", "profile")))
     skills = _normalize_skills(_first(raw, ("skills", "core_skills", "technical_skills"), []))
     experience = _normalize_experience(_first(raw, ("experience", "work_experience", "employment"), []))
+    volunteer = _normalize_experience(
+        _first(raw, ("volunteer", "volunteer_experience", "volunteering", "community_service"), [])
+    )
+    # Safety net: never let a generic volunteer role appear under paid Work
+    # Experience even if the model ignored the prompt/schema separation.
+    kept_experience = []
+    for item in experience:
+        if _looks_like_volunteer_role(item):
+            duplicate = any(
+                v["title"].lower() == item["title"].lower()
+                and v["company"].lower() == item["company"].lower()
+                and v["dates"].lower() == item["dates"].lower()
+                for v in volunteer
+            )
+            if not duplicate:
+                volunteer.append(item)
+        else:
+            kept_experience.append(item)
+    experience = kept_experience
     education = _normalize_education(_first(raw, ("education", "academic_background"), []))
     certifications = _normalize_certifications(
         _first(raw, ("certifications", "certificates", "credentials"), [])
@@ -320,6 +355,7 @@ def normalize_cv_data(raw):
         "summary": summary,
         "skills": skills,
         "experience": experience,
+        "volunteer": volunteer,
         "education": education,
         "certifications": certifications,
     }
@@ -372,6 +408,23 @@ def build_cv_text(cv_data, profile=CANDIDATE_PROFILE):
 
     if lines[-1] == "":
         lines.pop()
+    if data["volunteer"]:
+        lines.extend(["", "VOLUNTEER EXPERIENCE"])
+        for vol in data["volunteer"]:
+            if vol["title"]:
+                lines.append(vol["title"])
+            meta = []
+            org_loc = ", ".join(p for p in [vol["company"], vol["location"]] if p)
+            if org_loc:
+                meta.append(org_loc)
+            if vol["dates"]:
+                meta.append(vol["dates"])
+            if meta:
+                lines.append(" | ".join(meta))
+            lines.extend(f"- {bullet}" for bullet in vol["bullets"])
+            lines.append("")
+        if lines[-1] == "":
+            lines.pop()
     lines.extend(["", "EDUCATION"])
     for edu in data["education"]:
         if edu["degree"]:
@@ -515,6 +568,23 @@ def render_cv_pdf(cv_data, output_path, profile=CANDIDATE_PROFILE):
         for bullet in exp["bullets"]:
             _bullet(pdf, bullet, size=10.0)
         pdf.ln(1.8)
+
+    if data["volunteer"]:
+        _section_heading(pdf, "Volunteer Experience")
+        for vol in data["volunteer"]:
+            if vol["title"]:
+                _paragraph(pdf, vol["title"], size=10.5, style="B", line_height=5.1)
+            meta = []
+            org_loc = ", ".join(p for p in [vol["company"], vol["location"]] if p)
+            if org_loc:
+                meta.append(org_loc)
+            if vol["dates"]:
+                meta.append(vol["dates"])
+            if meta:
+                _paragraph(pdf, " | ".join(meta), size=9.8, style="I", line_height=4.8)
+            for bullet in vol["bullets"]:
+                _bullet(pdf, bullet, size=10.0)
+            pdf.ln(1.8)
 
     _section_heading(pdf, "Education")
     for edu in data["education"]:

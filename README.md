@@ -125,6 +125,7 @@ Every job card opens `/job?url=<job url>` (login required) when clicked, via its
 
 - Candidate profile: **fictional placeholder** in `app/candidate_profile.py` (Amina Wanjiku, Full-Stack Software Engineer) — replace with real profile data later.
 - One AI call produces: tailored ATS-friendly CV content, tailored cover letter, and a short application email saying the CV and cover letter are attached.
+- **Volunteering stays out of Work Experience**: the AI system/user prompt explicitly forbids placing volunteering, volunteer roles, community service or unpaid activities under `cv.experience`; they go only in the separate `cv.volunteer` / **Volunteer Experience** section. `app/cv.py` normalizes that section into text/PDF and has a safety net that moves generic misplaced `Volunteer` entries out of Experience (without moving paid roles such as `Volunteer Coordinator`).
 - `fpdf2` renders single-column, selectable-text, no-tables/graphics PDFs (Helvetica, Latin-1 sanitised) under `data/generated/user_<uid>/<hash>/cv.pdf` and `cover_letter.pdf`.
 - Results are cached per `(user, job)`; clicking **Regenerate** sends `force: true` to create a new version (counts against quota).
 - Endpoints:
