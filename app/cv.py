@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 
 from fpdf import FPDF
 
-from .candidate_profile import CANDIDATE_PROFILE
+from .candidate_profile import looks_like_volunteer_role_title
 
 EM_DASH = "\u2014"
 
@@ -305,20 +305,13 @@ def _normalize_certifications(raw):
     return _clean_lines(raw)
 
 
-_VOLUNTEER_TITLE_RE = re.compile(
-    r"^(?:volunteer(?:ing)?(?:\s+(?:work|experience|role))?"
-    r"|volunteer\s*[-\u2013\u2014:,].*)$",
-    re.I,
-)
-
-
 def _looks_like_volunteer_role(item):
     """Catch generic volunteer entries the model misplaced under experience.
 
     Deliberately does not match paid roles such as "Volunteer Coordinator" or
     "Volunteer Manager".
     """
-    return bool(_VOLUNTEER_TITLE_RE.match(_text(item.get("title")).strip()))
+    return looks_like_volunteer_role_title(_text(item.get("title")))
 
 
 def normalize_cv_data(raw):
@@ -362,6 +355,7 @@ def normalize_cv_data(raw):
 
 
 def _profile_contact(profile):
+    profile = profile or {}
     parts = [
         profile.get("location"),
         profile.get("email"),
@@ -376,8 +370,9 @@ def _today_text():
     return datetime.now(timezone.utc).strftime("%d %B %Y")
 
 
-def build_cv_text(cv_data, profile=CANDIDATE_PROFILE):
+def build_cv_text(cv_data, profile=None):
     """Return the full ATS-friendly plain-text CV (also used as preview text)."""
+    profile = profile or {}
     data = normalize_cv_data(cv_data)
     lines = []
     lines.append(_text(profile.get("full_name")).upper())
@@ -425,33 +420,36 @@ def build_cv_text(cv_data, profile=CANDIDATE_PROFILE):
             lines.append("")
         if lines[-1] == "":
             lines.pop()
-    lines.extend(["", "EDUCATION"])
-    for edu in data["education"]:
-        if edu["degree"]:
-            lines.append(edu["degree"])
-        meta = []
-        inst_loc = ", ".join(p for p in [edu["institution"], edu["location"]] if p)
-        if inst_loc:
-            meta.append(inst_loc)
-        if edu["dates"]:
-            meta.append(edu["dates"])
-        if meta:
-            lines.append(" | ".join(meta))
-        if edu["details"]:
-            lines.append(edu["details"])
-        lines.append("")
-    if lines[-1] == "":
-        lines.pop()
+    if data["education"]:
+        lines.extend(["", "EDUCATION"])
+        for edu in data["education"]:
+            if edu["degree"]:
+                lines.append(edu["degree"])
+            meta = []
+            inst_loc = ", ".join(p for p in [edu["institution"], edu["location"]] if p)
+            if inst_loc:
+                meta.append(inst_loc)
+            if edu["dates"]:
+                meta.append(edu["dates"])
+            if meta:
+                lines.append(" | ".join(meta))
+            if edu["details"]:
+                lines.append(edu["details"])
+            lines.append("")
+        if lines[-1] == "":
+            lines.pop()
 
-    lines.extend(["", "CERTIFICATIONS"])
-    lines.extend(f"- {cert}" for cert in data["certifications"])
+    if data["certifications"]:
+        lines.extend(["", "CERTIFICATIONS"])
+        lines.extend(f"- {cert}" for cert in data["certifications"])
 
     return sanitize_text("\n".join(lines).strip() + "\n")
 
 
-def build_cover_letter_text(cover_letter, job=None, profile=CANDIDATE_PROFILE, date_text=None):
+def build_cover_letter_text(cover_letter, job=None, profile=None, date_text=None):
     """Return the plain-text cover letter as rendered in the PDF."""
     job = job or {}
+    profile = profile or {}
     letter = sanitize_text(_text(cover_letter))
     letter = re.sub(r"\n{3,}", "\n\n", letter)
     date_text = date_text or _today_text()
@@ -536,8 +534,9 @@ def _render_cv_header(pdf, profile):
         pdf.multi_cell(0, 5.0, sanitize_text(contact), new_x="LMARGIN", new_y="NEXT")
 
 
-def render_cv_pdf(cv_data, output_path, profile=CANDIDATE_PROFILE):
+def render_cv_pdf(cv_data, output_path, profile=None):
     """Render the structured CV data to a single-column ATS-friendly PDF."""
+    profile = profile or {}
     data = normalize_cv_data(cv_data)
     pdf = _new_pdf(
         f"{_text(profile.get('full_name'))} - Curriculum Vitae",
@@ -586,25 +585,27 @@ def render_cv_pdf(cv_data, output_path, profile=CANDIDATE_PROFILE):
                 _bullet(pdf, bullet, size=10.0)
             pdf.ln(1.8)
 
-    _section_heading(pdf, "Education")
-    for edu in data["education"]:
-        if edu["degree"]:
-            _paragraph(pdf, edu["degree"], size=10.5, style="B", line_height=5.1)
-        meta = []
-        inst_loc = ", ".join(p for p in [edu["institution"], edu["location"]] if p)
-        if inst_loc:
-            meta.append(inst_loc)
-        if edu["dates"]:
-            meta.append(edu["dates"])
-        if meta:
-            _paragraph(pdf, " | ".join(meta), size=9.8, line_height=4.8)
-        if edu["details"]:
-            _paragraph(pdf, edu["details"], size=10.0)
-        pdf.ln(1.8)
+    if data["education"]:
+        _section_heading(pdf, "Education")
+        for edu in data["education"]:
+            if edu["degree"]:
+                _paragraph(pdf, edu["degree"], size=10.5, style="B", line_height=5.1)
+            meta = []
+            inst_loc = ", ".join(p for p in [edu["institution"], edu["location"]] if p)
+            if inst_loc:
+                meta.append(inst_loc)
+            if edu["dates"]:
+                meta.append(edu["dates"])
+            if meta:
+                _paragraph(pdf, " | ".join(meta), size=9.8, line_height=4.8)
+            if edu["details"]:
+                _paragraph(pdf, edu["details"], size=10.0)
+            pdf.ln(1.8)
 
-    _section_heading(pdf, "Certifications")
-    for cert in data["certifications"]:
-        _bullet(pdf, cert, size=10.0)
+    if data["certifications"]:
+        _section_heading(pdf, "Certifications")
+        for cert in data["certifications"]:
+            _bullet(pdf, cert, size=10.0)
 
     output_path = os.path.abspath(output_path)
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
@@ -613,10 +614,11 @@ def render_cv_pdf(cv_data, output_path, profile=CANDIDATE_PROFILE):
 
 
 def render_cover_letter_pdf(
-    cover_letter, output_path, job=None, profile=CANDIDATE_PROFILE, date_text=None
+    cover_letter, output_path, job=None, profile=None, date_text=None
 ):
     """Render the cover letter body to an ATS-friendly PDF."""
     job = job or {}
+    profile = profile or {}
     letter = sanitize_text(_text(cover_letter))
     letter = re.sub(r"\n{3,}", "\n\n", letter)
     date_text = date_text or _today_text()

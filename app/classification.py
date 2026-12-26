@@ -212,3 +212,172 @@ def classify_job(job):
     title = get("title", "")
     description = get("description", "")
     return job_level_for(title, description), job_type_for(title, description)
+
+# ---------------------------------------------------------------------------
+# Policy / research / development profile taxonomy
+# ---------------------------------------------------------------------------
+
+POLICY_JOB_TYPE_OPTIONS = [
+    "Research & Policy",
+    "Programme Management",
+    "Monitoring & Evaluation",
+    "ESG & Sustainability",
+    "Climate & Environment",
+    "Communications & Advocacy",
+    "Governance & Compliance",
+    "International Relations",
+    "Humanitarian & Refugee",
+    "Gender & Inclusion",
+    "Development & Trade",
+    "Operations & Admin",
+    "Other",
+]
+
+_POLICY_TYPE_RULES = [
+    (
+        "Monitoring & Evaluation",
+        r"(?:\bmonitoring\s+(?:and\s+)?evaluation\b|\bm\s+e\b|"
+        r"\bmonitoring\s+evaluation\s+(?:and\s+)?(?:learning|accountability)\b|"
+        r"\bmonitoring\s+evaluation\s+accountability\s+and\s+learning\b)",
+    ),
+    (
+        "Programme Management",
+        r"(?:\b(?:programmes?|programs?|projects?)\s+"
+        r"(?:management|manager|officer|assistant|associate|coordinator|intern|"
+        r"administrator|lead|director|policy)\b|"
+        r"\bgrants?\s+(?:officer|manager|coordinator)\b|"
+        r"\bproposal\s+writer\b|\bproject\s+coordinator\b)",
+    ),
+    (
+        "Research & Policy",
+        r"(?:\bresearch\b|\bpolicy\b|\bpolicies\b|\blegislat\w*\b|"
+        r"\bparliament\w*\b|\bthink\s+tank\b|\bplanning\b|"
+        r"\beconomist\b|\bpolitical\s+risk\b|\bcountry\s+risk\b)",
+    ),
+    (
+        "Gender & Inclusion",
+        r"(?:\bgender\b|\byouth\b|\binclusion\b|\bgbv\b|"
+        r"\bgender.?based\b|\bsafeguarding\b|\bchild\s+protection\b|"
+        r"\bdisabilit\w*\b|\bwomen\b)",
+    ),
+    (
+        "Humanitarian & Refugee",
+        r"(?:\bhumanitarian\b|\brefugee\w*\b|\bresettlement\b|"
+        r"\bmigration\b|\basylum\b|\bdisplace\w*\b|\bpeacebuild\w*\b|"
+        r"\bconflict\b|\bearly\s+warning\b|\bhuman\s+rights\b|"
+        r"\bcaseworker\b)",
+    ),
+    (
+        "International Relations",
+        r"(?:\binternational\s+relations\b|\bforeign\s+service\b|"
+        r"\bdiplomat\w*\b|\bconsular\b|\bconsul\b|\bimmigration\b|"
+        r"\bvisa\b|\bprotocol\b|\bliaison\b|\bexternal\s+relations\b|"
+        r"\bgovernment\s+relations\b|\bpublic\s+participation\b|"
+        r"\bpolitical\s+affairs\b|\bpolitical\s+and\s+economic\b|"
+        r"\bglobal\s+mobility\b)",
+    ),
+    (
+        "ESG & Sustainability",
+        r"(?:\besg\b|\bsustainab\w*\b|\bcorporate\s+social\s+responsibility\b|"
+        r"\bcsr\b|\bsdg\b|\bsdgs\b|\bsocial\s+impact\b|"
+        r"\bgreen\s+finance\b|\bsafeguards?\b)",
+    ),
+    (
+        "Climate & Environment",
+        r"(?:\bclimate\b|\benvironment\w*\b|\benergy\b|"
+        r"\bfood\s+security\b|\bnatural\s+resource\w*\b|"
+        r"\bconservation\b|\bgreenhouse\b|\brenewable\w*\b)",
+    ),
+    (
+        "Communications & Advocacy",
+        r"(?:\bcommunicat\w*\b|\badvocacy\b|\bcampaign\w*\b|"
+        r"\bcommunity\s+engagement\b|\bmedia\b|\bpublic\s+relations\b|"
+        r"\bpr\b|\bcontent\s+writer\b|\breport\s+writer\b|"
+        r"\bpublic\s+affairs\b|\bstakeholder\s+engagement\b|"
+        r"\bsocial\s+media\b)",
+    ),
+    (
+        "Governance & Compliance",
+        r"(?:\bgovernance\b|\bcompliance\b|\bregulatory\b|"
+        r"\bregulatory\s+affairs\b|\bdue\s+diligence\b|\bkyc\b|"
+        r"\banti.?money\b|\bmoney\s+laundering\b|\baml\b|"
+        r"\bdata\s+protection\b|\brisk\b|\baudit\w*\b|\bethics\b|"
+        r"\bintegrity\b)",
+    ),
+    (
+        "Operations & Admin",
+        r"(?:\badministrat\w*\b|\boffice\b|\brecords?\b|"
+        r"\bdocumentation\b|\bexecutive\s+assistant\b|"
+        r"\bprogramme\s+administrator\b|\bknowledge\s+management\b|"
+        r"\blearning\s+and\s+development\b|\blearning\s+and\s+knowledge\b|"
+        r"\bevents?\b|\bconference\b|\bmembership\b|\boperations\b)",
+    ),
+    (
+        "Development & Trade",
+        r"(?:\bdevelopment\b|\btrade\b|\beconomic\w*\b|"
+        r"\binvestment\b|\bsme\b|\bprivate\s+sector\b|"
+        r"\bregional\s+integration\b|\benterprise\b)",
+    ),
+]
+
+_POLICY_TYPE_PATTERNS = [
+    (name, re.compile(pattern)) for name, pattern in _POLICY_TYPE_RULES
+]
+
+_TECH_PROFILE_SIGNALS = re.compile(
+    r"(?:software|developer|devops|cloud|full\s+stack|frontend|backend|"
+    r"mobile|android|ios|data\s+(?:engineer|scientist|analyst)|"
+    r"machine\s+learning|\bai\b|cyber|qa\b|testing|it\s+support|"
+    r"network|database|platform\s+engineer|salesforce|odoo|sap\b|ui\s*ux|"
+    r"designer|engineer)"
+)
+_POLICY_PROFILE_SIGNALS = re.compile(
+    r"(?:research|policy|policies|programme|program|monitoring|evaluation|"
+    r"esg|sustainab|advocacy|governance|compliance|regulat|gender|youth|"
+    r"inclusion|humanitarian|refugee|migration|diplomat|foreign\s+service|"
+    r"climate|environment|energy|development|trade|economic|community|"
+    r"communications|public\s+affairs|stakeholder|records|documentation|"
+    r"administrat|knowledge\s+management|safeguard|caseworker)"
+)
+
+
+def profile_job_type_taxonomy(profile):
+    """Pick 'policy' or 'tech' role-family taxonomy for a user profile."""
+    if not profile:
+        return "tech"
+    desired = profile.get("desired_jobs") or []
+    text = normalize_text(" ".join(str(x) for x in desired))
+    tech_hits = len(_TECH_PROFILE_SIGNALS.findall(text))
+    policy_hits = len(_POLICY_PROFILE_SIGNALS.findall(text))
+    if policy_hits > tech_hits:
+        return "policy"
+    return "tech"
+
+
+def job_type_for_policy(title, description=""):
+    """Policy/research/development role family for non-tech profiles."""
+    title_norm = normalize_text(title)
+    if title_norm:
+        for name, pat in _POLICY_TYPE_PATTERNS:
+            if pat.search(title_norm):
+                return name
+        return "Other"
+    desc_norm = normalize_text(description)[:800]
+    if desc_norm:
+        for name, pat in _POLICY_TYPE_PATTERNS:
+            if pat.search(desc_norm):
+                return name
+    return "Other"
+
+
+def classify_job_for_profile(job, profile=None):
+    """Return (job_level, job_type) using the profile's chosen taxonomy."""
+    if job is None:
+        job = {}
+    get = job.get if hasattr(job, "get") else lambda key, default="": job[key]
+    title = get("title", "")
+    description = get("description", "")
+    level = job_level_for(title, description)
+    if profile_job_type_taxonomy(profile) == "policy":
+        return level, job_type_for_policy(title, description)
+    return level, job_type_for(title, description)

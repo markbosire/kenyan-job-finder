@@ -123,7 +123,7 @@ CLI: `python user_cron.py [--db ./data/jobs.db] [--days 30] [--max-pages 1] [--m
 
 Every job card opens `/job?url=<job url>` (login required) when clicked, via its **More details** button, or via the title. The detail page shows the full description, an application-method badge with a short detection note, **Generate CV** (scrolls to and runs the AI kit) and **Go to posting** (opens the resolved direct posting URL when available), plus the **Generate CV, cover letter & email** kit button.
 
-- Candidate profile: **fictional placeholder** in `app/candidate_profile.py` (Amina Wanjiku, Full-Stack Software Engineer) — replace with real profile data later.
+- Candidate profile: generated documents use the **logged-in user's saved profile** (name, headline, contact email/phone/location, summary, experience, skills, desired roles/levels). `app/candidate_profile.py` converts the stored profile into the prompt/CV shape; no hardcoded demo candidate is used. Volunteer roles are split into the separate volunteer section, and `generated_documents.profile_fingerprint` invalidates cached kits whenever the profile changes.
 - One AI call produces: tailored ATS-friendly CV content, tailored cover letter, and a short application email saying the CV and cover letter are attached.
 - **Volunteering stays out of Work Experience**: the AI system/user prompt explicitly forbids placing volunteering, volunteer roles, community service or unpaid activities under `cv.experience`; they go only in the separate `cv.volunteer` / **Volunteer Experience** section. `app/cv.py` normalizes that section into text/PDF and has a safety net that moves generic misplaced `Volunteer` entries out of Experience (without moving paid roles such as `Volunteer Coordinator`).
 - `fpdf2` renders single-column, selectable-text, no-tables/graphics PDFs (Helvetica, Latin-1 sanitised) under `data/generated/user_<uid>/<hash>/cv.pdf` and `cover_letter.pdf`.
@@ -196,9 +196,9 @@ Provider order: **Gemini (primary) → Groq (fallback 1) → OpenRouter (fallbac
 | 2 | Groq | `openai/gpt-oss-120b` | **10 RPM, 8K TPM, 100 RPD, 200K TPD**; UTC day |
 | 3 | OpenRouter | `nvidia/nemotron-3.5-super-vl:free` → `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` → `recursive/flint-v1.1:free` | **20 RPM, 50 RPD** (free models, key cap $1); UTC day |
 
-Gemma 4 (`gemma-4-31b-it`, 30 RPM / 16K TPM / 14,400 RPD free) is still supported via `GEMINI_MODEL=gemma-4-31b-it`, but was not reliable (503 high-demand / upstream 429) so it is opt-in rather than default. Default usable capacity is ~**1,170 RPD** (Gemini 1,020 + Groq 100 + OpenRouter 50); with 2 users and a 10/day per-user cap, actual maximum usage is 20 generations/day. Request timeout is 60s.
+Gemma 4 (`gemma-4-31b-it`, 30 RPM / 16K TPM / 14,400 RPD free) is still supported via `GEMINI_MODEL=gemma-4-31b-it`, but was not reliable (503 high-demand / upstream 429) so it is opt-in rather than default. Default usable capacity is ~**1,170 RPD** (Gemini 1,020 + Groq 100 + OpenRouter 50); the default per-user cap is **250 generations/day**, so two active users can use up to ~500/day while leaving provider headroom. Request timeout is 60s.
 
-The limiter in `app/db.py` / `app/ai.py` reserves every attempt in `ai_usage` before calling a provider and enforces **rolling 60-second RPM and TPM** plus **daily RPD/TPD windows** (using provider-specific day boundaries and actual/estimated token counts), not just daily requests. Exhausted/429 models are skipped and the next fallback is tried; if all are exhausted the API returns `429` JSON. Per-user cap defaults to **10 generations per UTC day** (`AI_DAILY_LIMIT_PER_USER`). Overrides: `GEMINI_MODEL`, `GEMINI_FALLBACK_MODELS`, `GEMINI_RPM/TPM/RPD/TPD`, `GROQ_MODEL`, `GROQ_RPM/TPM/RPD/TPD`, `OPENROUTER_MODEL`, `OPENROUTER_FALLBACK_MODELS`, `OPENROUTER_RPM/TPM/RPD/TPD` (see `.env.example`).
+The limiter in `app/db.py` / `app/ai.py` reserves every attempt in `ai_usage` before calling a provider and enforces **rolling 60-second RPM and TPM** plus **daily RPD/TPD windows** (using provider-specific day boundaries and actual/estimated token counts), not just daily requests. Exhausted/429 models are skipped and the next fallback is tried; if all are exhausted the API returns `429` JSON. Per-user cap defaults to **250 generations per UTC day** (`AI_DAILY_LIMIT_PER_USER`). Overrides: `GEMINI_MODEL`, `GEMINI_FALLBACK_MODELS`, `GEMINI_RPM/TPM/RPD/TPD`, `GROQ_MODEL`, `GROQ_RPM/TPM/RPD/TPD`, `OPENROUTER_MODEL`, `OPENROUTER_FALLBACK_MODELS`, `OPENROUTER_RPM/TPM/RPD/TPD` (see `.env.example`).
 
 ## Scrapers
 
@@ -302,7 +302,7 @@ kenyan-job-finder/
 │   ├── db.py               # shared SQLite schema/migrations + AI rate limiter queries
 │   ├── ai.py               # Gemini→Groq→OpenRouter client, prompt, quotas, cache
 │   ├── cv.py               # ATS CV & cover letter text/PDF rendering (fpdf2)
-│   ├── candidate_profile.py# fictional placeholder profile
+│   ├── candidate_profile.py# builds AI/CV candidate context from logged-in profile
 │   └── templates/          # login.html, register.html, profile.html, job.html, sources.html (jobs home is data/index.html)
 ├── scrapers/               # 21 source scrapers + base/utils/stealth_base
 ├── tests/                  # auth, profile, sources/filters, application-method detector, AI/rate-limit, maintenance tests

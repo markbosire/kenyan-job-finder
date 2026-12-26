@@ -20,6 +20,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app import ai, create_app, cv, db  # noqa: E402
+from app.candidate_profile import build_candidate_profile  # noqa: E402
 from app.db import init_db  # noqa: E402
 
 
@@ -71,16 +72,16 @@ SAMPLE_PAYLOAD = {
         "I am excited to apply for the Backend Engineer role at Acme Kenya. "
         "My experience building Flask and PostgreSQL REST APIs at SavannaPay "
         "aligns closely with your requirements.\n\n"
-        "Sincerely,\nAmina Wanjiku"
+        "Sincerely,\nAmina Applicant"
     ),
     "email": {
-        "subject": "Application for Backend Engineer - Amina Wanjiku",
+        "subject": "Application for Backend Engineer - Amina Applicant",
         "body": (
             "Dear Hiring Team,\n\n"
             "I am applying for the Backend Engineer role at Acme Kenya. "
             "My CV and cover letter are attached. My Flask, PostgreSQL and "
             "REST API experience makes me a strong fit for this role.\n\n"
-            "Kind regards,\nAmina Wanjiku"
+            "Kind regards,\nAmina Applicant"
         ),
     },
 }
@@ -152,6 +153,9 @@ TEST_PROFILE = {
     ],
     "skills": ["Python", "SQL"],
 }
+
+TEST_CANDIDATE = build_candidate_profile(TEST_PROFILE, email="a@example.com")
+
 
 
 def register(client, email="a@example.com", password="password123", name="Amina Applicant"):
@@ -332,11 +336,11 @@ def test_generate_creates_pdfs_caches_and_force_regenerates(
     assert data["limits"] == {"user_remaining_today": 9}
     assert data["generated_at"].endswith("Z")
 
-    assert "AMINA WANJIKU" in data["cv"]["text"]
+    assert "AMINA APPLICANT" in data["cv"]["text"]
     for heading in ("SUMMARY", "SKILLS", "EXPERIENCE", "EDUCATION", "CERTIFICATIONS"):
         assert heading in data["cv"]["text"]
     assert "Dear Hiring Manager" in data["cover_letter"]["text"]
-    assert data["cover_letter"]["text"].endswith("Amina Wanjiku\n")
+    assert data["cover_letter"]["text"].endswith("Amina Applicant\n")
     assert data["email"]["subject"] == SAMPLE_PAYLOAD["email"]["subject"]
     assert "attached" in data["email"]["body"].lower()
 
@@ -353,7 +357,11 @@ def test_generate_creates_pdfs_caches_and_force_regenerates(
     prompt = call["json"]["messages"][1]["content"]
     assert "Senior Backend Engineer" in prompt
     assert "We need Python, Flask, PostgreSQL" in prompt
-    assert "Amina Wanjiku" in prompt
+    assert "Amina Applicant" in prompt
+    assert "a@example.com" in prompt
+    assert "Built REST APIs." in prompt
+    assert "SavannaPay" not in prompt
+    assert "Amina Wanjiku" not in prompt
     assert "MUST NOT invent" in prompt
 
     # PDF files land under data/generated/user_<uid>/<sha256[:16]>/ (temp dir here).
@@ -385,7 +393,7 @@ def test_generate_creates_pdfs_caches_and_force_regenerates(
     conn.close()
     assert row is not None
     assert row[1] == uid and row[2] == url
-    assert "AMINA WANJIKU" in row[3]
+    assert "AMINA APPLICANT" in row[3]
     assert "Dear Hiring Manager" in row[4]
     assert row[5] == SAMPLE_PAYLOAD["email"]["subject"]
     assert row[9] == "groq/openai/gpt-oss-120b"
@@ -679,7 +687,7 @@ def test_gemini_primary_success_parses_candidates_and_records_usage(
     assert data["model"] == "gemini-3.5-flash-lite"
     assert data["limits"] == {"user_remaining_today": 9}
     assert data["email"]["subject"] == SAMPLE_PAYLOAD["email"]["subject"]
-    assert "AMINA WANJIKU" in data["cv"]["text"]
+    assert "AMINA APPLICANT" in data["cv"]["text"]
 
     assert len(calls) == 1
     call = calls[0]
@@ -698,7 +706,7 @@ def test_gemini_primary_success_parses_candidates_and_records_usage(
     }
     assert body["contents"][0]["role"] == "user"
     prompt = body["contents"][0]["parts"][0]["text"]
-    assert "Amina Wanjiku" in prompt
+    assert "Amina Applicant" in prompt
     assert "Senior Backend Engineer" in prompt
     assert "PostgreSQL" in prompt
     assert "Return ONLY this JSON object" in prompt
@@ -989,8 +997,8 @@ def test_tpm_limit_blocks_when_estimate_exceeds_rolling_minute(
     url2 = "https://example.com/jobs/tpm-2"
     insert_job(db_path, url1)
     insert_job(db_path, url2)
-    est1 = ai.estimate_messages_tokens(ai.build_messages(job_dict(url1))) + 4096
-    est2 = ai.estimate_messages_tokens(ai.build_messages(job_dict(url2))) + 4096
+    est1 = ai.estimate_messages_tokens(ai.build_messages(job_dict(url1), TEST_CANDIDATE)) + 4096
+    est2 = ai.estimate_messages_tokens(ai.build_messages(job_dict(url2), TEST_CANDIDATE)) + 4096
     monkeypatch.setenv("GROQ_TPM", str(max(est1, est2)))
     fixed = [datetime(2026, 12, 25, 10, 0, 0, tzinfo=timezone.utc)]
     monkeypatch.setattr(ai, "_now", lambda: fixed[0])
@@ -1030,8 +1038,8 @@ def test_groq_tpd_blocks_daily_tokens(app, client, db_path, monkeypatch):
     url2 = "https://example.com/jobs/tpd-2"
     insert_job(db_path, url1)
     insert_job(db_path, url2)
-    est1 = ai.estimate_messages_tokens(ai.build_messages(job_dict(url1))) + 4096
-    est2 = ai.estimate_messages_tokens(ai.build_messages(job_dict(url2))) + 4096
+    est1 = ai.estimate_messages_tokens(ai.build_messages(job_dict(url1), TEST_CANDIDATE)) + 4096
+    est2 = ai.estimate_messages_tokens(ai.build_messages(job_dict(url2), TEST_CANDIDATE)) + 4096
     monkeypatch.setenv("GROQ_RPM", "100")
     monkeypatch.setenv("GROQ_TPM", "100000")
     monkeypatch.setenv("GROQ_TPD", str(max(est1, est2)))
@@ -1493,7 +1501,7 @@ def test_load_env_parser_reads_file_without_overriding(tmp_path, monkeypatch):
             os.environ.pop(key, None)
 
 def test_ai_prompts_keep_volunteering_out_of_work_experience():
-    messages = ai.build_messages(job_dict("https://example.com/jobs/vol-1"))
+    messages = ai.build_messages(job_dict("https://example.com/jobs/vol-1"), TEST_CANDIDATE)
     system = messages[0]["content"]
     user = messages[1]["content"]
     assert messages[0]["role"] == "system"
@@ -1561,3 +1569,85 @@ def test_cv_keeps_volunteer_roles_separate_and_moves_misplaced_entries(tmp_path)
     pdf_path = tmp_path / "cv.pdf"
     cv.render_cv_pdf(data, str(pdf_path))
     assert pdf_path.read_bytes().startswith(b"%PDF")
+
+def test_generate_uses_logged_in_profile_and_invalidates_on_profile_change(
+    client, mock_ai, db_path
+):
+    url = "https://example.com/jobs/policy-research-1"
+    insert_job(
+        db_path, url, title="Policy Research Assistant", company="KIPPRA",
+        description="Support policy research, data analysis and stakeholder engagement.",
+    )
+    assert register(client, email="amina@example.com").status_code == 201
+    first = client.post("/api/jobs/generate", json={"url": url})
+    assert first.status_code == 200, first.get_data(as_text=True)
+    first_data = first.get_json()
+    assert first_data["cached"] is False
+    assert "AMINA APPLICANT" in first_data["cv"]["text"]
+    assert "amina@example.com" in first_data["cv"]["text"]
+    assert "Amina Wanjiku" not in first_data["cv"]["text"]
+    assert "Policy Research Assistant" in first_data["cover_letter"]["text"]
+    first_prompt = mock_ai[0]["json"]["messages"][1]["content"]
+    assert "Amina Applicant" in first_prompt
+    assert "amina@example.com" in first_prompt
+    assert "Built REST APIs." in first_prompt
+    assert "Policy Research Assistant" in first_prompt
+    assert "SavannaPay" not in first_prompt
+    assert "Amina Wanjiku" not in first_prompt
+
+    updated = {
+        **TEST_PROFILE,
+        "full_name": "Grace Mumbua Mutua",
+        "headline": "Policy Researcher",
+        "summary": "Research and policy professional focused on ESG and youth development.",
+        "phone": "+254703914693",
+        "skills": ["Policy Analysis", "Research and Documentation", "ESG Reporting"],
+    }
+    assert client.put("/api/profile", json=updated).status_code == 200
+    second = client.post("/api/jobs/generate", json={"url": url})
+    assert second.status_code == 200, second.get_data(as_text=True)
+    second_data = second.get_json()
+    assert second_data["cached"] is False
+    assert "GRACE MUMBUA MUTUA" in second_data["cv"]["text"]
+    assert "amina@example.com" in second_data["cv"]["text"]
+    assert "AMINA APPLICANT" not in second_data["cv"]["text"]
+    second_prompt = mock_ai[1]["json"]["messages"][1]["content"]
+    assert "Grace Mumbua Mutua" in second_prompt
+    assert "Policy Analysis" in second_prompt
+    assert "ESG Reporting" in second_prompt
+    assert "Amina Applicant" not in second_prompt
+
+
+def test_default_user_daily_limit_is_250():
+    assert ai.DEFAULT_AI_DAILY_LIMIT_PER_USER == 250
+
+
+def test_candidate_profile_from_db_splits_volunteering_and_contact():
+    profile = {
+        **TEST_PROFILE,
+        "full_name": "Grace Mumbua Mutua",
+        "phone": "+254703914693",
+        "summary": "Policy researcher.",
+        "experiences": TEST_PROFILE["experiences"] + [
+            {
+                "job_title": "Volunteer",
+                "company": "Champions for SDGs",
+                "location": "Nairobi",
+                "start_date": "2024-12",
+                "end_date": "",
+                "is_current": True,
+                "description": "SDG awareness campaigns.",
+            }
+        ],
+        "skills": ["Policy Analysis", "ESG Reporting"],
+    }
+    candidate = build_candidate_profile(profile, email="mumbuagrace930@gmail.com")
+    assert candidate["full_name"] == "Grace Mumbua Mutua"
+    assert candidate["email"] == "mumbuagrace930@gmail.com"
+    assert candidate["phone"] == "+254703914693"
+    assert [e["title"] for e in candidate["experience"]] == ["Software Engineer"]
+    assert candidate["volunteer"][0]["title"] == "Volunteer"
+    assert candidate["volunteer"][0]["company"] == "Champions for SDGs"
+    messages = ai.build_messages(job_dict("https://example.com/jobs/grace"), candidate)
+    assert "Champions for SDGs" in messages[1]["content"]
+    assert "Grace Mumbua Mutua" in messages[1]["content"]

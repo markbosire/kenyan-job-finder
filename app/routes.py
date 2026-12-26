@@ -18,8 +18,11 @@ from flask import (
 from flask_login import current_user, login_required
 
 from . import ai, cv
-from .candidate_profile import CANDIDATE_PROFILE
-from .classification import JOB_TYPE_OPTIONS, classify_job
+from .candidate_profile import (
+    candidate_profile_fingerprint,
+    load_candidate_profile,
+)
+from .classification import JOB_TYPE_OPTIONS, classify_job_for_profile
 from .application_method import (
     application_method_label,
     application_method_tooltip,
@@ -28,7 +31,7 @@ from .application_method import (
 from .db import get_db, get_generated_document
 from .direct_links import is_search_results_url
 from .job_visibility import has_user_feed, visible_jobs_sql
-from .profile import profile_complete_required, profile_is_complete
+from .profile import get_profile, profile_complete_required, profile_is_complete
 from .saved_searches import (
     SavedSearchValidationError,
     delete_saved_search,
@@ -247,6 +250,7 @@ def health():
 @login_required
 @profile_complete_required
 def jobs():
+    profile = get_profile(current_app.config["DATABASE"], current_user.id)
     conn = get_db(current_app.config["DATABASE"])
     try:
         feed_ready = has_user_feed(conn, current_user.id)
@@ -348,7 +352,7 @@ def jobs():
             "first_delivered_at": r["first_delivered_at"] or "",
             "is_new": bool(r["is_new"]),
         })
-        job["job_level"], job["job_type"] = classify_job(job)
+        job["job_level"], job["job_type"] = classify_job_for_profile(job, profile)
         result.append(job)
     response = jsonify(result)
     response.headers["Cache-Control"] = "no-store"
@@ -584,6 +588,13 @@ def job_detail():
             404,
         )
 
+    candidate_profile = load_candidate_profile(
+        current_app.config["DATABASE"], current_user.id
+    )
+    if doc is not None and doc["profile_fingerprint"] != candidate_profile_fingerprint(
+            candidate_profile):
+        doc = None
+
     raw_job = {
         "url": row["url"],
         "title": row["title"],
@@ -632,14 +643,14 @@ def job_detail():
         "application_method_checked_at": analysis.get("checked_at"),
         "application_method_fresh": bool(analysis.get("fresh")),
     })
-    job["job_level"], job["job_type"] = classify_job(job)
+    profile = get_profile(current_app.config["DATABASE"], current_user.id)
+    job["job_level"], job["job_type"] = classify_job_for_profile(job, profile)
     user = _current_user_payload()
     return render_template(
         "job.html",
         job=job,
         user=user,
         existing=_existing_payload(doc),
-        candidate=CANDIDATE_PROFILE,
         can_open_posting=can_open_posting,
         posting_unavailable_label=posting_unavailable_label,
     )
@@ -731,7 +742,10 @@ def job_artifact(doc_id, kind):
     path = doc["cv_pdf_path"] if kind == "cv.pdf" else doc["cover_pdf_path"]
     if not path or not os.path.isfile(path):
         abort(404)
-    name = CANDIDATE_PROFILE.get("full_name", "Candidate").replace(" ", "_")
+    profile_name = load_candidate_profile(
+        current_app.config["DATABASE"], current_user.id
+    ).get("full_name") or "Candidate"
+    name = profile_name.replace(" ", "_")
     label = "CV" if kind == "cv.pdf" else "Cover_Letter"
     response = send_file(
         path,

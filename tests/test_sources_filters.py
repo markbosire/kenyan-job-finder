@@ -9,7 +9,10 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from app import create_app  # noqa: E402
-from app.classification import job_level_for, job_type_for  # noqa: E402
+from app.classification import (  # noqa: E402
+    job_level_for, job_type_for, job_type_for_policy,
+    profile_job_type_taxonomy,
+)
 from app.db import init_db  # noqa: E402
 
 
@@ -423,3 +426,66 @@ def test_job_detail_and_api_reflect_expired_posting(client, db_path):
     removed_detail = client.get("/job?url=" + removed_url).get_data(as_text=True)
     assert "Posting removed" in removed_detail
     assert 'id="go-to-posting"' not in removed_detail
+
+def test_policy_profile_job_type_taxonomy():
+    tech_profile = {"desired_jobs": ["Software Engineer", "Full Stack Developer", "Python Developer"]}
+    policy_profile = {"desired_jobs": ["Research Assistant", "Policy Analyst", "Programme Officer", "ESG Analyst"]}
+    assert profile_job_type_taxonomy(tech_profile) == "tech"
+    assert profile_job_type_taxonomy(policy_profile) == "policy"
+    assert job_type_for("Senior Backend Engineer") == "Backend"
+
+    cases = {
+        "Research Assistant - Economic Modelling Division": "Research & Policy",
+        "Business Research Analyst": "Research & Policy",
+        "Monitoring and Evaluation Officer": "Monitoring & Evaluation",
+        "Programme Management Intern": "Programme Management",
+        "Project Assistant (NGO) - Kericho": "Programme Management",
+        "ESG Analyst": "ESG & Sustainability",
+        "Sustainability Intern": "ESG & Sustainability",
+        "Climate Finance Analyst": "Climate & Environment",
+        "Environmental Policy Officer": "Research & Policy",
+        "Communications Officer": "Communications & Advocacy",
+        "Risk and Compliance Officer": "Governance & Compliance",
+        "Group Data Protection Officer": "Governance & Compliance",
+        "Foreign Service Officer": "International Relations",
+        "Humanitarian Affairs Assistant": "Humanitarian & Refugee",
+        "Gender Officer (Kenya)": "Gender & Inclusion",
+        "Safeguarding Intern": "Gender & Inclusion",
+        "Development Studies Intern": "Development & Trade",
+        "Learning and Development Intern": "Operations & Admin",
+        "Administration Officer": "Operations & Admin",
+        "Accountant": "Other",
+    }
+    for title, expected in cases.items():
+        assert job_type_for_policy(title) == expected, (title, job_type_for_policy(title))
+
+
+def test_jobs_api_uses_profile_specific_job_types(client, db_path):
+    register(client)
+    insert_job(db_path, "https://example.com/tech", "Senior Backend Engineer",
+               source="BrighterMonday")
+    insert_job(db_path, "https://example.com/research",
+               "Research Assistant - Economic Modelling Division", source="BrighterMonday")
+    jobs = {j["url"]: j for j in client.get("/api/jobs").get_json()}
+    assert jobs["https://example.com/tech"]["job_type"] == "Backend"
+    assert jobs["https://example.com/research"]["job_type"] == "Other"
+
+    # Switch the same user to a policy/research profile: same jobs now use the
+    # policy taxonomy instead of the tech taxonomy.
+    policy_profile = {
+        **TEST_PROFILE,
+        "desired_jobs": ["Research Assistant", "Policy Analyst", "Programme Officer", "ESG Analyst"],
+        "job_levels": ["Internship", "Entry level", "Junior", "Mid level"],
+    }
+    assert client.put("/api/profile", json=policy_profile).status_code == 200
+    insert_job(db_path, "https://example.com/mne", "Monitoring and Evaluation Officer",
+               source="BrighterMonday")
+    insert_job(db_path, "https://example.com/intern", "Programme Management Intern",
+               source="BrighterMonday")
+    jobs = {j["url"]: j for j in client.get("/api/jobs").get_json()}
+    assert jobs["https://example.com/research"]["job_type"] == "Research & Policy"
+    assert jobs["https://example.com/mne"]["job_type"] == "Monitoring & Evaluation"
+    assert jobs["https://example.com/intern"]["job_type"] == "Programme Management"
+    assert jobs["https://example.com/tech"]["job_type"] == "Other"
+    detail = client.get("/job?url=https://example.com/research").get_data(as_text=True)
+    assert "Research &amp; Policy" in detail

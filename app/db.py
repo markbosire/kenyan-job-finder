@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS generated_documents (
     cover_pdf_path TEXT NOT NULL,
     provider TEXT,
     model TEXT,
+    profile_fingerprint TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
     UNIQUE(user_id, job_url)
 )
@@ -284,6 +285,11 @@ def init_db_conn(conn):
         conn.execute("DROP TABLE job_status_legacy")
 
     conn.execute(GENERATED_DOCUMENTS_SCHEMA)
+    doc_cols = _table_columns(conn, "generated_documents")
+    if "profile_fingerprint" not in doc_cols:
+        conn.execute(
+            "ALTER TABLE generated_documents ADD COLUMN profile_fingerprint TEXT"
+        )
     conn.execute(AI_USAGE_SCHEMA)
     conn.execute(USER_PROFILES_SCHEMA)
     conn.execute(USER_EXPERIENCES_SCHEMA)
@@ -701,6 +707,7 @@ def upsert_generated_document(
     cover_pdf_path,
     provider,
     model,
+    profile_fingerprint="",
     created_at=None,
 ):
     """Insert or replace the generated document for (user, job). Caller commits."""
@@ -710,8 +717,8 @@ def upsert_generated_document(
         INSERT INTO generated_documents (
             user_id, job_url, cv_text, cover_letter_text,
             email_subject, email_body, cv_pdf_path, cover_pdf_path,
-            provider, model, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            provider, model, profile_fingerprint, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(user_id, job_url) DO UPDATE SET
             cv_text = excluded.cv_text,
             cover_letter_text = excluded.cover_letter_text,
@@ -721,6 +728,7 @@ def upsert_generated_document(
             cover_pdf_path = excluded.cover_pdf_path,
             provider = excluded.provider,
             model = excluded.model,
+            profile_fingerprint = excluded.profile_fingerprint,
             created_at = excluded.created_at
         """,
         (
@@ -734,6 +742,7 @@ def upsert_generated_document(
             cover_pdf_path,
             provider,
             model,
+            profile_fingerprint or "",
             timestamp,
         ),
     )

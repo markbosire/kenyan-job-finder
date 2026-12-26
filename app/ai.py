@@ -29,7 +29,10 @@ from urllib.parse import quote
 import requests
 
 from . import cv
-from .candidate_profile import CANDIDATE_PROFILE, DISCLAIMER, profile_as_json
+from .candidate_profile import (
+    candidate_profile_fingerprint,
+    load_candidate_profile,
+)
 from .db import (
     finalize_ai_usage,
     format_timestamp,
@@ -62,7 +65,7 @@ DEFAULT_OPENROUTER_FALLBACK_MODELS = (
 
 DEFAULT_MAX_OUTPUT_TOKENS = 4096
 DEFAULT_TEMPERATURE = 0.4
-DEFAULT_AI_DAILY_LIMIT_PER_USER = 10
+DEFAULT_AI_DAILY_LIMIT_PER_USER = 250
 DEFAULT_TIMEOUT = 60
 # Reasoning Gemini models (Gemini 4 / Helium / 3.x Flash) default to high
 # thinking, which took ~89s for one full CV+cover+email JSON response.
@@ -380,13 +383,15 @@ SYSTEM_PROMPT = (
 USER_PROMPT_TEMPLATE = """CANDIDATE PROFILE (the ONLY source of facts you may use):
 {candidate_profile}
 
-IMPORTANT: The candidate profile above is a fictional placeholder used for demo
-generation. Treat every fact in it as fixed. You may reorder and emphasise the
-candidate's real skills and experience to match the job's keywords, but you
-MUST NOT invent, add, or alter employers, job titles, employment dates,
-degrees, institutions, certifications, contact details, metrics, or any other
-credential that is not explicitly present in the profile. Do not add skills
-the candidate does not have. Use only facts from the profile.
+IMPORTANT: The candidate profile above is the logged-in user's real profile
+and the ONLY source of facts you may use. Treat every fact in it as fixed. You
+may reorder and emphasise the candidate's real skills and experience to match
+the job's keywords, but you MUST NOT invent, add, or alter employers, job
+titles, employment dates, degrees, institutions, certifications, contact
+details, metrics, or any other credential that is not explicitly present in
+the profile. Do not add skills the candidate does not have. Use only facts from
+the profile. If education or certifications are not present in the profile,
+return [] for those arrays; never invent them.
 
 TARGET JOB:
 - URL: {job_url}
@@ -476,13 +481,13 @@ def _clip(value, limit):
     return text
 
 
-def build_messages(job):
-    """Build the system+user chat messages for a job dict."""
-    profile_name = CANDIDATE_PROFILE.get("full_name", "Candidate")
+def build_messages(job, profile):
+    """Build system+user chat messages for a job + logged-in candidate profile."""
+    profile = profile or {}
+    profile_name = str(profile.get("full_name") or "").strip() or "Candidate"
+    candidate_json = json.dumps(profile, indent=2, ensure_ascii=False)
     user_prompt = USER_PROMPT_TEMPLATE.format(
-        candidate_profile=profile_as_json(),
-        disclaimer=DISCLAIMER,
-        candidate_name=profile_name,
+        candidate_profile=candidate_json,
         full_name=profile_name,
         job_url=_clip(job.get("url"), 1000),
         job_title=_clip(job.get("title"), 300) or "(not provided)",
@@ -834,19 +839,24 @@ def _row_to_result(row, cached, remaining):
     }
 
 
-def _store_generated(conn, user_id, job, payload, provider, model, generated_dir, now):
+def _store_generated(conn, user_id, job, payload, provider, model, generated_dir,
+                     now, candidate_profile=None, profile_fingerprint=""):
     url = str(job["url"])
     cv_data = payload["cv"]
     cover_letter = payload["cover_letter"]
 
-    cv_text = cv.build_cv_text(cv_data)
-    cover_text = cv.build_cover_letter_text(cover_letter, job=job)
+    cv_text = cv.build_cv_text(cv_data, profile=candidate_profile)
+    cover_text = cv.build_cover_letter_text(
+        cover_letter, job=job, profile=candidate_profile
+    )
 
     artifact_dir = cv.job_artifact_dir(generated_dir, user_id, url)
     cv_pdf_path = os.path.join(artifact_dir, "cv.pdf")
     cover_pdf_path = os.path.join(artifact_dir, "cover_letter.pdf")
-    cv.render_cv_pdf(cv_data, cv_pdf_path)
-    cv.render_cover_letter_pdf(cover_letter, cover_pdf_path, job=job)
+    cv.render_cv_pdf(cv_data, cv_pdf_path, profile=candidate_profile)
+    cv.render_cover_letter_pdf(
+        cover_letter, cover_pdf_path, job=job, profile=candidate_profile
+    )
 
     row = upsert_generated_document(
         conn,
@@ -861,9 +871,18 @@ def _store_generated(conn, user_id, job, payload, provider, model, generated_dir
         provider=provider,
         model=model,
         created_at=format_timestamp(now),
+        profile_fingerprint=profile_fingerprint,
     )
     conn.commit()
     return row
+
+
+def _stored_doc_matches_profile(doc, profile_fingerprint):
+    try:
+        stored = doc["profile_fingerprint"]
+    except (KeyError, IndexError, TypeError):
+        stored = None
+    return bool(stored) and stored == profile_fingerprint
 
 
 def generate_application(db_path, user_id, job, generated_dir, force=False):
@@ -882,9 +901,12 @@ def generate_application(db_path, user_id, job, generated_dir, force=False):
 
     conn = get_db(db_path)
     try:
+        candidate_profile = load_candidate_profile(db_path, user_id)
+        profile_fingerprint = candidate_profile_fingerprint(candidate_profile)
         if not force:
             existing = get_generated_document(conn, user_id, url)
-            if existing is not None:
+            if existing is not None and _stored_doc_matches_profile(
+                    existing, profile_fingerprint):
                 remaining = max(
                     0,
                     daily_user_limit
@@ -908,7 +930,7 @@ def generate_application(db_path, user_id, job, generated_dir, force=False):
                 "Please try again tomorrow."
             )
 
-        messages = build_messages(job)
+        messages = build_messages(job, candidate_profile)
         estimated_input = estimate_messages_tokens(messages)
         attempted = 0
         skipped = 0
@@ -1023,6 +1045,8 @@ def generate_application(db_path, user_id, job, generated_dir, force=False):
                         model,
                         generated_dir,
                         attempt_now,
+                        candidate_profile=candidate_profile,
+                        profile_fingerprint=profile_fingerprint,
                     )
                 except Exception:
                     finalize_ai_usage(
