@@ -459,3 +459,30 @@ def test_user_cron_stores_brightermonday_lookup_and_flags_new(tmp_path, monkeypa
         }
     finally:
         conn.close()
+
+def test_online_lookup_uses_capped_desired_titles(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "jobs.db")
+    init_db(db_path)
+    titles = [f"Policy Role {i}" for i in range(25)]
+    profile = {
+        "user_id": 1,
+        "email": "many@example.com",
+        "desired_jobs": titles,
+        "job_levels": ["Entry level", "Mid level"],
+    }
+    searches = []
+    bm_profiles = []
+    monkeypatch.setattr(
+        user_cron, "search_myjobmag",
+        lambda query, **kw: searches.append(query) or [],
+    )
+    monkeypatch.setattr(
+        user_cron, "lookup_brightermonday",
+        lambda prof, **kw: bm_profiles.append(list(prof["desired_jobs"])) or [],
+    )
+    user_cron._lookup_profiles(
+        db_path, [profile], days_limit=30, max_pages=1, max_details=12,
+        max_lookup_keywords=5,
+    )
+    assert searches == titles[:5]
+    assert bm_profiles == [titles[:5]]

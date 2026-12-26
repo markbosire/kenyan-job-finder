@@ -40,6 +40,7 @@ lgr = logging.getLogger()
 DEFAULT_DAYS = 30
 DEFAULT_MAX_PAGES = 1
 DEFAULT_MAX_DETAILS = 12
+DEFAULT_MAX_LOOKUP_KEYWORDS = 12
 DEFAULT_DETAIL_WORKERS = 4
 
 
@@ -96,7 +97,7 @@ def _resolve_and_classify_new(db_path, new_urls=None, log=None):
 
 
 def _lookup_profiles(db_path, profiles, days_limit, max_pages, max_details,
-                     log=None):
+                     max_lookup_keywords=DEFAULT_MAX_LOOKUP_KEYWORDS, log=None):
     """Search fresh MyJobMag postings per complete profile.
 
     Returns ``(collected_jobs, per_user_state, collected_urls)``. Search
@@ -129,7 +130,10 @@ def _lookup_profiles(db_path, profiles, days_limit, max_pages, max_details,
         for profile in profiles:
             uid = profile["user_id"]
             ustate = state[uid]
-            for query in profile.get("desired_jobs") or []:
+            lookup_queries = list(dict.fromkeys(
+                q for q in (profile.get("desired_jobs") or []) if q
+            ))[:max(1, int(max_lookup_keywords or 1))]
+            for query in lookup_queries:
                 if not query:
                     continue
                 results = []
@@ -190,8 +194,10 @@ def _lookup_profiles(db_path, profiles, days_limit, max_pages, max_details,
             # Second lightweight lookup source: BrighterMonday search pages.
             bm_jobs = []
             try:
+                bm_profile = dict(profile)
+                bm_profile["desired_jobs"] = lookup_queries
                 bm_jobs = lookup_brightermonday(
-                    profile, days_limit=days_limit, max_pages=max_pages, log=log
+                    bm_profile, days_limit=days_limit, max_pages=max_pages, log=log
                 )
             except Exception as exc:
                 ustate["errors"].append(f"BrighterMonday: {exc}")
@@ -259,6 +265,7 @@ def _dry_run_preview(db_path, profiles):
 
 def run_user_cron(db_path="./data/jobs.db", days_limit=DEFAULT_DAYS,
                   max_pages=DEFAULT_MAX_PAGES, max_details=DEFAULT_MAX_DETAILS,
+                  max_lookup_keywords=DEFAULT_MAX_LOOKUP_KEYWORDS,
                   user_id=None, skip_lookup=False, dry_run=False, enrich=True,
                   log=None):
     """Look up fresh postings and distribute the active pool per user."""
@@ -315,7 +322,8 @@ def run_user_cron(db_path="./data/jobs.db", days_limit=DEFAULT_DAYS,
         if not skip_lookup:
             collected, lookup_state, collected_urls = _lookup_profiles(
                 db_path, profiles, days_limit=days_limit,
-                max_pages=max_pages, max_details=max_details, log=log,
+                max_pages=max_pages, max_details=max_details,
+                max_lookup_keywords=max_lookup_keywords, log=log,
             )
         if collected:
             from run import store_in_sqlite
@@ -434,6 +442,9 @@ def main():
                         help="MyJobMag search pages per desired job (default 1)")
     parser.add_argument("--max-details", type=int, default=DEFAULT_MAX_DETAILS,
                         help="Max new-post detail checks per user (default 12)")
+    parser.add_argument("--max-lookup-keywords", type=int,
+                        default=DEFAULT_MAX_LOOKUP_KEYWORDS,
+                        help="Max desired job titles used for online lookups per user (default 12)")
     parser.add_argument("--user-id", type=int, default=None,
                         help="Only process one user id")
     parser.add_argument("--skip-lookup", action="store_true",
@@ -454,6 +465,7 @@ def main():
         days_limit=args.days,
         max_pages=args.max_pages,
         max_details=args.max_details,
+        max_lookup_keywords=args.max_lookup_keywords,
         user_id=args.user_id,
         skip_lookup=args.skip_lookup,
         dry_run=args.dry_run,

@@ -212,3 +212,13 @@ def test_profile_direct_layer_helpers(db_path):
     assert prof["completed"] is True
     fetched = get_profile(db_path, 1)
     assert fetched["completed"] is True
+
+def test_profile_allows_many_desired_job_titles():
+    from app.profile import ProfileValidationError, validate_profile_payload
+    payload = dict(COMPLETE_PROFILE)
+    payload["desired_jobs"] = [f"Policy Role {i}" for i in range(127)]
+    clean = validate_profile_payload(payload)
+    assert len(clean["desired_jobs"]) == 127
+    payload["desired_jobs"] = [f"Role {i}" for i in range(201)]
+    with pytest.raises(ProfileValidationError):
+        validate_profile_payload(payload)
