@@ -219,16 +219,21 @@ def classify_job(job):
 
 POLICY_JOB_TYPE_OPTIONS = [
     "Research & Policy",
+    "Politics & Elections",
     "Programme Management",
+    "International Relations",
     "Monitoring & Evaluation",
     "ESG & Sustainability",
     "Climate & Environment",
     "Communications & Advocacy",
+    "Marketing & Social Media",
     "Governance & Compliance",
-    "International Relations",
+    "Security & Intelligence",
     "Humanitarian & Refugee",
     "Gender & Inclusion",
     "Development & Trade",
+    "Sales & Business Development",
+    "Customer Service & Success",
     "Operations & Admin",
     "Other",
 ]
@@ -241,12 +246,39 @@ _POLICY_TYPE_RULES = [
         r"\bmonitoring\s+evaluation\s+accountability\s+and\s+learning\b)",
     ),
     (
+        "Politics & Elections",
+        r"(?:\bpolitical\s+party\b|\bparty\s+secretariat\b|"
+        r"\bcampaigns?\s+(?:assistant|strategist|manager|coordinator|organizer|director)\b|"
+        r"\belectoral\b|\belection\s+(?:observer|monitor|officer|official|commission)\b|"
+        r"\bvoter\s+education\b|\bcivic\s+education\b|\bconstituency\b|"
+        r"\bparliamentary\s+liaison\b|\bmember\s+of\s+parliament\b|"
+        r"\bhansard\b|\blobbyist\b|\blobbying\b|\bspeechwriter\b)",
+    ),
+    (
         "Programme Management",
         r"(?:\b(?:programmes?|programs?|projects?)\s+"
         r"(?:management|manager|officer|assistant|associate|coordinator|intern|"
         r"administrator|lead|director|policy)\b|"
         r"\bgrants?\s+(?:officer|manager|coordinator)\b|"
         r"\bproposal\s+writer\b|\bproject\s+coordinator\b)",
+    ),
+    (
+        "International Relations",
+        r"(?:\binternational\s+relations\b|\binternational\s+affairs\b|"
+        r"\bforeign\s+policy\b|\bgeopolitical\b|\bglobal\s+affairs\b|"
+        r"\binternational\s+cooperation\b|\bbilateral\b|\bmultilateral\b|"
+        r"\bpublic\s+diplomacy\b|\bcultural\s+diplomacy\b|\bdiplomacy\b|"
+        r"\bforeign\s+service\b|\bdiplomat\w*\b|\bconsular\b|\bconsul\b|"
+        r"\bimmigration\b|\bvisa\b|\bprotocol\b|\bliaison\b|"
+        r"\bexternal\s+relations\b|\bgovernment\s+relations\b|"
+        r"\bpublic\s+participation\b|\bpolitical\s+affairs\b|"
+        r"\bpolitical\s+and\s+economic\b|\bglobal\s+mobility\b|"
+        r"\bembassy\b|\bdelegation\b|\btreaty\b|\bmediation\b)",
+    ),
+    (
+        "Marketing & Social Media",
+        r"(?:\bmarketing\b|\bmarket\s+research\b|\bsocial\s+media\b|"
+        r"\bbrand\s+ambassador\b|\bdigital\s+marketing\b|\bpublicity\b|\bseo\b)",
     ),
     (
         "Research & Policy",
@@ -268,15 +300,6 @@ _POLICY_TYPE_RULES = [
         r"\bcaseworker\b)",
     ),
     (
-        "International Relations",
-        r"(?:\binternational\s+relations\b|\bforeign\s+service\b|"
-        r"\bdiplomat\w*\b|\bconsular\b|\bconsul\b|\bimmigration\b|"
-        r"\bvisa\b|\bprotocol\b|\bliaison\b|\bexternal\s+relations\b|"
-        r"\bgovernment\s+relations\b|\bpublic\s+participation\b|"
-        r"\bpolitical\s+affairs\b|\bpolitical\s+and\s+economic\b|"
-        r"\bglobal\s+mobility\b)",
-    ),
-    (
         "ESG & Sustainability",
         r"(?:\besg\b|\bsustainab\w*\b|\bcorporate\s+social\s+responsibility\b|"
         r"\bcsr\b|\bsdg\b|\bsdgs\b|\bsocial\s+impact\b|"
@@ -294,7 +317,13 @@ _POLICY_TYPE_RULES = [
         r"\bcommunity\s+engagement\b|\bmedia\b|\bpublic\s+relations\b|"
         r"\bpr\b|\bcontent\s+writer\b|\breport\s+writer\b|"
         r"\bpublic\s+affairs\b|\bstakeholder\s+engagement\b|"
-        r"\bsocial\s+media\b)",
+        r"\bsocial\s+media\b|\bpress\s+(?:officer|secretary)\b|"
+        r"\bcorrespondent\b|\bjournalist\b|\breporter\b|\beditor\b)",
+    ),
+    (
+        "Security & Intelligence",
+        r"(?:\bsecurity\b|\bintelligence\b|\bthreat\b|\bespionage\b|"
+        r"\bcounter.?terror\w*\b|\bcyber\s*security\b)",
     ),
     (
         "Governance & Compliance",
@@ -303,6 +332,17 @@ _POLICY_TYPE_RULES = [
         r"\banti.?money\b|\bmoney\s+laundering\b|\baml\b|"
         r"\bdata\s+protection\b|\brisk\b|\baudit\w*\b|\bethics\b|"
         r"\bintegrity\b)",
+    ),
+    (
+        "Sales & Business Development",
+        r"(?:\bsales\b|\btelesales\b|\baccount\s+executive\b|"
+        r"\bbusiness\s+development\b)",
+    ),
+    (
+        "Customer Service & Success",
+        r"(?:\bcustomer\s+service\b|\bcustomer\s+success\b|"
+        r"\bcustomer\s+support\b|\bclient\s+service\b|"
+        r"\bcall\s+center\b|\bcontact\s+center\b)",
     ),
     (
         "Operations & Admin",

@@ -89,3 +89,13 @@ python user_cron.py --user-id 3 --days 45 --max-pages 1 --max-details 80 \
   KIPPRA, KEMRI, Jhpiego, CIMMYT, ILRI, Laterite, UN/UNEP/UN-Habitat/UN Women,
   WFP, Oxfam, Science for Africa Foundation, One Acre Fund, MashinaniWORKS,
   Globeleq, Bata, MESPT, KenGen, Paradigm Initiative.
+
+## Additional titles + job types (2026-12-27)
+
+Appended 50 more political-party/electoral/diplomatic/foreign-policy/security/
+sales/marketing/customer-service titles (total **226 desired titles**; profile
+limit raised to 300). Added policy job-type categories: **Politics & Elections**,
+**Security & Intelligence**, **Marketing & Social Media**, **Sales & Business
+Development**, **Customer Service & Success**, and expanded **International
+Relations** (foreign policy, diplomacy, embassy/delegation/treaty/mediation)
+and **Communications & Advocacy** (press officer/correspondent).

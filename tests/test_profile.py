@@ -219,6 +219,8 @@ def test_profile_allows_many_desired_job_titles():
     payload["desired_jobs"] = [f"Policy Role {i}" for i in range(127)]
     clean = validate_profile_payload(payload)
     assert len(clean["desired_jobs"]) == 127
-    payload["desired_jobs"] = [f"Role {i}" for i in range(201)]
+    payload["desired_jobs"] = [f"Policy Role {i}" for i in range(226)]
+    assert len(validate_profile_payload(payload)["desired_jobs"]) == 226
+    payload["desired_jobs"] = [f"Role {i}" for i in range(301)]
     with pytest.raises(ProfileValidationError):
         validate_profile_payload(payload)
