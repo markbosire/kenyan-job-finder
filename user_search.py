@@ -235,11 +235,32 @@ def run_user_search(db_path="./data/jobs.db", days=DEFAULT_DAYS,
 
     inserted_urls = set()
     store_error = ""
+    dedupe_stats = {}
     if union:
         try:
             from run import store_in_sqlite
             store_in_sqlite(list(union.values()), db_path)
-            inserted_urls = {u for u in union if u not in existing_urls}
+        except Exception as exc:
+            store_error = str(exc)
+            log.exception("User search: store/enrichment failed: %s", exc)
+    if not store_error:
+        try:
+            from maintenance import dedupe_database
+            dedupe_stats = dedupe_database(db_path, log=log)
+            log.info("User search: dedupe after store: %s", dedupe_stats)
+            conn_check = get_db(db_path)
+            try:
+                current_urls = {
+                    r[0] for r in conn_check.execute(
+                        "SELECT url FROM jobs"
+                    ).fetchall() if r[0]
+                }
+            finally:
+                conn_check.close()
+            inserted_urls = {
+                u for u in union
+                if u not in existing_urls and u in current_urls
+            }
             log.info(
                 "User search: stored %d scraped jobs (%d new URLs)",
                 len(union), len(inserted_urls),
@@ -250,7 +271,7 @@ def run_user_search(db_path="./data/jobs.db", days=DEFAULT_DAYS,
                 )
         except Exception as exc:
             store_error = str(exc)
-            log.exception("User search: store/enrichment failed: %s", exc)
+            log.exception("User search: dedupe/enrichment failed: %s", exc)
 
     claimed_new = set()
     users_out = []
@@ -357,6 +378,7 @@ def run_user_search(db_path="./data/jobs.db", days=DEFAULT_DAYS,
     stats = {
         "checked_users": len(users_out),
         "new_jobs_stored": len(inserted_urls),
+        "dedupe": dedupe_stats,
         "users": users_out,
         "elapsed_seconds": elapsed,
     }

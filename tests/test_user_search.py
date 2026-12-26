@@ -231,3 +231,53 @@ def test_user_search_records_worker_error_without_crashing_other_user(
         ).fetchone()[0] == 1
     finally:
         conn.close()
+
+
+def test_user_search_auto_dedupes_after_storing(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "jobs.db")
+    init_db(db_path)
+    conn = get_db(db_path)
+    try:
+        uid = _seed_user(
+            conn, "dedupe@example.com", ["Research Assistant"],
+            ["Entry level", "Mid level"],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    desc = (
+        "We are seeking a Research Assistant to support field surveys, clean and "
+        "analyse quantitative data, conduct literature reviews, prepare reports and "
+        "coordinate with partner organisations and community teams across Kenya."
+    ) * 3
+
+    def fake_worker(user_id, keywords, days, db_path, log_dir,
+                    skip_verify, skip_jobspy, skip_kenya, timeout):
+        return [
+            {"url": "https://ex.test/dup-a", "title": "Research Assistant",
+             "company": "KIPPRA", "location": "Nairobi",
+             "date_posted": "2026-12-26", "source": "Fuzu",
+             "description": desc},
+            {"url": "https://ex.test/dup-b", "title": "Research Assistant",
+             "company": "KIPPRA", "location": "Nairobi",
+             "date_posted": "2026-12-26", "source": "Jobiglo",
+             "description": desc},
+        ], ""
+
+    monkeypatch.setattr(user_search, "_run_scrape_worker", fake_worker)
+    stats = user_search.run_user_search(
+        db_path, max_keywords=2, workers=1, enrich=False,
+    )
+    assert stats["dedupe"]["removed"] == 1
+    assert stats["new_jobs_stored"] == 1
+    conn = get_db(db_path)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 1
+        feed = conn.execute(
+            "SELECT url FROM user_jobs WHERE user_id = ?", (uid,)
+        ).fetchall()
+        assert len(feed) == 1
+        assert feed[0]["url"] in {"https://ex.test/dup-a", "https://ex.test/dup-b"}
+    finally:
+        conn.close()

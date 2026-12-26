@@ -32,6 +32,7 @@ import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
+from functools import lru_cache
 from difflib import SequenceMatcher
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
@@ -518,6 +519,32 @@ COMPANY_NOISE = {
     "ke", "east", "holdings", "solar",
 }
 
+# Generic corporate/tagline descriptors. Removing these lets aliases like
+# "Palladium International", "Palladium Group" and "Palladium: Make It
+# Possible" resolve to the same organization without stripping distinctive
+# brand words.
+COMPANY_DESCRIPTORS = {
+    "international", "global", "holdings", "solutions", "solution",
+    "services", "service", "technologies", "technology", "systems",
+    "system", "consulting", "consultants", "partners", "ventures",
+    "enterprises", "enterprise", "make", "it", "possible",
+}
+
+JOB_STOPWORDS = {
+    "a", "about", "across", "all", "also", "an", "and", "any", "apply",
+    "application", "applications", "applicants", "are", "as", "at", "be",
+    "been", "being", "but", "by", "can", "candidate", "company", "could",
+    "each", "etc", "excellent", "experience", "for", "from", "has", "have",
+    "how", "if", "in", "including", "into", "is", "it", "its", "job",
+    "may", "more", "must", "new", "no", "not", "of", "on", "or", "organization",
+    "other", "our", "per", "position", "qualifications", "requirements",
+    "responsibilities", "role", "should", "strong", "summary", "team",
+    "than", "that", "the", "their", "them", "then", "there", "these",
+    "they", "this", "those", "to", "use", "using", "via", "was", "we",
+    "well", "were", "what", "when", "where", "which", "who", "why", "will",
+    "with", "work", "working", "would", "years", "you", "your", "based",
+}
+
 
 def _clean_text(value):
     text = html_lib.unescape(str(value or ""))
@@ -526,23 +553,78 @@ def _clean_text(value):
     text = text.lower()
     text = re.sub(r"<[^>]+>", " ", text)
     text = re.sub(r"&[a-z]+;", " ", text)
+    text = text.replace("&", " and ")
     text = re.sub(r"[^a-z0-9\s]", " ", text)
     return re.sub(r"\s+", " ", text).strip()
 
 
+_TITLE_ABBREVIATIONS = {
+    "mt": "mount", "sr": "senior", "snr": "senior", "jr": "junior",
+    "jnr": "junior", "asst": "assistant", "assoc": "associate",
+    "mgr": "manager", "coord": "coordinator", "admin": "administration",
+    "temp": "temporary", "intl": "international", "dept": "department",
+    "exec": "executive", "eng": "engineer", "dev": "developer",
+    "mkt": "marketing", "comms": "communications",
+}
+
+
+def _stem_title_word(word):
+    if len(word) <= 3 or word.isdigit():
+        return word
+    if word.endswith("ies") and len(word) > 4:
+        return word[:-3] + "y"
+    if word.endswith(("ss", "us", "is")):
+        return word
+    if word.endswith("s"):
+        return word[:-1]
+    return word
+
+
+def _canonical_title_text(value):
+    text = _clean_text(value)
+    # Canonical spelling/level equivalents before tokenising.
+    text = re.sub(r"\bfullstack\b", "full stack", text)
+    text = re.sub(r"\bfull\s+stack\b", "full stack", text)
+    text = re.sub(r"\bback\s+end\b", "backend", text)
+    text = re.sub(r"\bfront\s+end\b", "frontend", text)
+    text = re.sub(r"\bdev\s+ops\b", "devops", text)
+    text = re.sub(r"\btier\s*(\d{1,2})\b", r"level \1", text)
+    text = re.sub(r"\blevel\s*(\d{1,2})\b", r"level \1", text)
+    text = re.sub(r"\bl\s*(\d{1,2})\b", r"level \1", text)
+    return text
+
+
+@lru_cache(maxsize=16384)
 def normalize_title(title):
-    return _clean_text(title)
+    tokens = []
+    for word in _canonical_title_text(title).split():
+        word = _TITLE_ABBREVIATIONS.get(word, word)
+        tokens.append(_stem_title_word(word))
+    return " ".join(tokens)
 
 
+@lru_cache(maxsize=4096)
 def normalize_company(company):
     tokens = [t for t in _clean_text(company).split() if t not in COMPANY_NOISE]
     return " ".join(tokens) or _clean_text(company)
 
 
+_MULTI_LOCATION_RE = re.compile(r"\+\s*\d+\s+others?\b", re.I)
+_UNSPECIFIC_LOCATION_WORDS = {
+    "remote", "anywhere", "worldwide", "nationwide", "various",
+    "unspecified", "flexible",
+}
+
+
 def normalize_location(location):
-    return " ".join(t for t in _clean_text(location).split() if t not in {"kenya", "ke"})
+    raw = html_lib.unescape(str(location or ""))
+    # Strip aggregator attribution suffixes like "• via MyJobMag".
+    raw = re.split(r"\bvia\b", raw, maxsplit=1, flags=re.I)[0]
+    raw = _MULTI_LOCATION_RE.sub(" ", raw)
+    return " ".join(t for t in _clean_text(raw).split() if t not in {"kenya", "ke"})
 
 
+@lru_cache(maxsize=8192)
 def canonical_url(url):
     try:
         p = urlparse(str(url or "").strip())
@@ -580,34 +662,458 @@ def _ratio(a, b):
     return SequenceMatcher(None, a, b).ratio()
 
 
-def _locations_compatible(a, b):
-    a, b = normalize_location(a), normalize_location(b)
-    if not a or not b:
+def _location_is_unspecific(raw):
+    if not raw:
         return True
+    raw_text = html_lib.unescape(str(raw))
+    if _MULTI_LOCATION_RE.search(raw_text):
+        return True
+    normalized = normalize_location(raw)
+    if not normalized:
+        return True
+    return bool(set(normalized.split()) & _UNSPECIFIC_LOCATION_WORDS)
+
+
+def _locations_compatible(a, b):
+    if _location_is_unspecific(a) or _location_is_unspecific(b):
+        return True
+    a, b = normalize_location(a), normalize_location(b)
     if a == b or a in b or b in a:
         return True
     ta, tb = set(a.split()), set(b.split())
     return bool(ta & tb)
 
 
+@lru_cache(maxsize=4096)
+def _company_acronyms(value):
+    """Extract likely acronym/initialism aliases from a raw company name."""
+    raw = html_lib.unescape(str(value or ""))
+    out = set()
+    for token in re.findall(r"\b[A-Z][A-Z0-9]{1,7}\b", raw):
+        if len(token) >= 3:
+            out.add(token.lower())
+    words = re.findall(r"[A-Za-z0-9]+", raw)
+    if 2 <= len(words) <= 9:
+        out.add("".join(w[0] for w in words).lower())
+    cleaned = _clean_text(raw).split()
+    filtered = [w for w in cleaned if w not in COMPANY_NOISE]
+    if 2 <= len(filtered) <= 9:
+        out.add("".join(w[0] for w in filtered).lower())
+    return {x for x in out if len(x) >= 3}
+
+
+@lru_cache(maxsize=4096)
+def _company_core_tokens(value):
+    return {
+        t for t in _clean_text(value).split()
+        if t not in COMPANY_NOISE and t not in COMPANY_DESCRIPTORS
+    }
+
+
+def _company_match_details(raw_a, raw_b):
+    """Return (compatible, strong_match) for two raw company names."""
+    ca, cb = normalize_company(raw_a), normalize_company(raw_b)
+    if not ca or not cb:
+        return True, False
+    if ca == cb:
+        return True, True
+    if ca in cb or cb in ca:
+        return True, True
+    if _ratio(ca, cb) >= 0.86:
+        return True, False
+    if _company_acronyms(raw_a) & _company_acronyms(raw_b):
+        return True, True
+    core_a, core_b = _company_core_tokens(raw_a), _company_core_tokens(raw_b)
+    if core_a and core_b:
+        if core_a == core_b:
+            return True, True
+        shared = core_a & core_b
+        if shared and len(shared) / float(min(len(core_a), len(core_b))) >= 0.5:
+            # Same brand/parent alias but not enough to be a strong match on
+            # its own (e.g. subsidiary/group variants); description/title
+            # evidence still has to line up.
+            return True, False
+    return False, False
+
+
 def _companies_match(a, b):
-    if not a or not b:
-        return True  # unknown company: rely on title/description
-    if a == b or a in b or b in a:
+    compatible, _ = _company_match_details(a, b)
+    return compatible
+
+
+def _source_alias_match(company, source):
+    """True when a company field is just a job board/source name."""
+    comp = normalize_company(company)
+    src = normalize_company(source)
+    if not comp or not src:
+        return False
+    if comp == src:
         return True
-    return _ratio(a, b) >= 0.86
+    ctoks, stoks = set(comp.split()), set(src.split())
+    return len(ctoks) >= 2 and ctoks <= stoks
+
+
+_PLACEHOLDER_COMPANY_TOKENS = {
+    "confidential", "anonymous", "undisclosed", "disclosed", "employer",
+    "agency", "client", "company", "recruitment", "consulting", "services",
+    "staffing", "hiring", "jobs", "job", "vacancy", "careers", "career",
+    "entry", "level", "campus",
+}
+
+
+def _company_mention_count(company, desc):
+    """Count references to a company's distinctive tokens in a description."""
+    core = _company_core_tokens(company)
+    if not core:
+        return 0
+    distinctive = {
+        tok for tok in core
+        if tok not in _PLACEHOLDER_COMPANY_TOKENS and len(tok) >= 3
+    }
+    if not distinctive:
+        return 0
+    text = _clean_text(desc)
+    total = 0
+    for tok in distinctive:
+        total += len(re.findall(r"\b" + re.escape(tok) + r"\b", text))
+    return total
+
+
+def _company_mentioned(company, desc):
+    """Loose check that a company label is referenced in a description."""
+    return _company_mention_count(company, desc) > 0
+
+
+def _company_label_dominant(company_a, desc_a, company_b, desc_b):
+    """True when one company label clearly names the real employer."""
+    total_a = (
+        _company_mention_count(company_a, desc_a)
+        + _company_mention_count(company_a, desc_b)
+    )
+    total_b = (
+        _company_mention_count(company_b, desc_a)
+        + _company_mention_count(company_b, desc_b)
+    )
+    high, low = max(total_a, total_b), min(total_a, total_b)
+    if high < 2:
+        return False
+    return low == 0 or high >= 3 * low
+
+
+def _company_alias_supported(company_a, desc_a, company_b, desc_b):
+    """True if one company label looks like a publisher/placeholder alias.
+
+    Example: a job board's name (ReliefWeb) or "Confidential" in the company
+    column while the real employer (Laterite/Canonical/Tana) is named in both
+    descriptions.
+    """
+    a_self = _company_mentioned(company_a, desc_a)
+    b_self = _company_mentioned(company_b, desc_b)
+    if a_self and b_self:
+        return False
+    if not a_self and b_self and _company_mentioned(company_b, desc_a):
+        return True
+    if not b_self and a_self and _company_mentioned(company_a, desc_b):
+        return True
+    return False
+
+
+def _decoration_matches_company(text, company):
+    comp = normalize_company(company)
+    if not comp or not str(text or "").strip():
+        return False
+    text_norm = normalize_title(text)
+    comp_norm = normalize_title(comp)
+    if comp in text_norm or text_norm in comp or comp_norm in text_norm or text_norm in comp_norm:
+        return True
+    ctoks = {_stem_title_word(w) for w in comp_norm.split()}
+    ttoks = {_stem_title_word(w) for w in text_norm.split()}
+    if not ctoks or not ttoks:
+        return False
+    if ctoks <= ttoks or ttoks <= ctoks:
+        return True
+    return len(ctoks & ttoks) / float(min(len(ctoks), len(ttoks))) >= 0.66
+
+
+_TITLE_TRAILING_META = {
+    "job", "jobs", "vacancy", "vacancies", "application", "applications",
+    "opening", "openings", "opportunity", "opportunities", "ngo",
+    "recruitment", "hiring", "role", "position", "career", "careers",
+    "apply",
+}
+
+_META_QUAL_TOKENS = {
+    "job", "jobs", "vacancy", "vacancies", "application", "applications",
+    "apply", "opening", "openings", "opportunity", "opportunities",
+    "role", "roles", "position", "positions", "recruitment", "hiring",
+    "urgent", "new", "hot", "featured", "re", "advertisement", "repost",
+    "multiple", "seniority", "level", "levels", "all", "gender", "genders",
+    "male", "female", "m", "f", "d", "mf", "mfd", "any", "remote", "hybrid",
+    "onsite", "on", "site", "full", "part", "time", "contract",
+    "contractor", "permanent", "temporary", "fixed", "term", "limited",
+}
+
+_PAREN_GROUP_RE = re.compile(r"\(([^()]*)\)")
+_DASH_SPLIT_RE = re.compile(r"\s+[-–—|]\s+")
+
+
+def _is_meta_qualifier_norm(norm):
+    if not norm:
+        return True
+    tokens = norm.split()
+    if all(tok in _META_QUAL_TOKENS for tok in tokens):
+        return True
+    # Compensation badges such as "(200K)", "(KES 80,000/month)".
+    if re.search(r"\d", norm) and (
+        re.fullmatch(r"\d+(?:\.\d+)?k", norm)
+        or any(tok in {"k", "kes", "usd", "salary", "month", "monthly",
+                       "year", "annual", "annually", "gross", "net"}
+               for tok in tokens)
+    ):
+        return True
+    return False
+
+
+@lru_cache(maxsize=4096)
+def _is_description_snippet(value):
+    raw = str(value or "").strip()
+    if not raw:
+        return True
+    if raw.endswith(("...", "…", "..")):
+        return True
+    return len(re.findall(r"[A-Za-z0-9]+", raw)) < 80
+
+
+def _description_content_tokens(value):
+    tokens = []
+    for word in _clean_text(value).split():
+        if len(word) >= 4 and word not in JOB_STOPWORDS:
+            tokens.append(_stem_title_word(word))
+    return set(tokens)
+
+
+def _description_content_containment(raw_a, raw_b):
+    ca = _description_content_tokens(raw_a)
+    cb = _description_content_tokens(raw_b)
+    if not ca or not cb:
+        return 0.0, 0
+    shared = ca & cb
+    smaller = min(len(ca), len(cb))
+    return len(shared) / float(smaller), len(shared)
+
+
+def _strip_company_decorations(norm, company, alt_company=""):
+    variants = {norm}
+    for marker in (" at ", " job "):
+        for variant in list(variants):
+            if marker not in variant:
+                continue
+            left, right = variant.rsplit(marker, 1)
+            if not left.strip() or not right.strip():
+                continue
+            if (_decoration_matches_company(right, company)
+                    or (alt_company and _decoration_matches_company(
+                        right, alt_company))
+                    or _is_meta_qualifier_norm(right)):
+                variants.add(left.strip())
+    out = set()
+    for variant in variants:
+        tokens = variant.split()
+        while tokens and tokens[-1] in _TITLE_TRAILING_META:
+            tokens.pop()
+        if tokens:
+            out.add(" ".join(tokens))
+    return out
+
+
+def _classify_paren_groups(raw_title):
+    specific = []
+
+    def replace(match):
+        inner = match.group(1)
+        inner_norm = normalize_title(inner)
+        if not inner_norm or _is_meta_qualifier_norm(inner_norm):
+            return " "
+        specific.append(frozenset(inner_norm.split()))
+        return match.group(0)
+
+    raw = str(raw_title or "")
+    raw_meta_removed = _PAREN_GROUP_RE.sub(replace, raw)
+    raw_no_parens = _PAREN_GROUP_RE.sub(" ", raw)
+    return raw_meta_removed, raw_no_parens, specific
+
+
+def _split_dash_qualifier(raw):
+    parts = _DASH_SPLIT_RE.split(str(raw or ""), maxsplit=1)
+    if len(parts) == 2 and parts[0].strip() and parts[1].strip():
+        return parts[0].strip(), parts[1].strip()
+    return str(raw or "").strip(), ""
+
+
+@lru_cache(maxsize=8192)
+def _title_candidates(raw_title, company, alt_company=""):
+    """Return (full_norms, base_entries) for a title.
+
+    ``base_entries`` are ``(base_norm, extra_qualifier_tokens)`` variants made
+    by stripping explicit parenthetical or dash-separated qualifiers.
+    """
+    raw_title = str(raw_title or "")
+    company = str(company or "")
+    alt_company = str(alt_company or "")
+    raw_meta_removed, raw_no_parens, paren_quals = _classify_paren_groups(raw_title)
+    full_norms = _strip_company_decorations(
+        normalize_title(raw_meta_removed), company, alt_company
+    )
+    bases = []
+    if paren_quals:
+        paren_extra = frozenset().union(*paren_quals)
+        for norm in _strip_company_decorations(
+                normalize_title(raw_no_parens), company, alt_company):
+            bases.append((norm, paren_extra))
+    base_raw, dash_qual = _split_dash_qualifier(raw_no_parens)
+    if dash_qual:
+        dash_tokens = frozenset(normalize_title(dash_qual).split())
+        extra = dash_tokens
+        if paren_quals:
+            extra = extra | frozenset().union(*paren_quals)
+        if extra:
+            for norm in _strip_company_decorations(
+                    normalize_title(base_raw), company, alt_company):
+                bases.append((norm, extra))
+    return frozenset(full_norms), tuple(bases)
+
+
+def _title_tokens_conflict(a_tokens, b_tokens):
+    """Reject titles differing by a grade/number/code suffix."""
+    level_tokens = {
+        "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x",
+        "nod", "npo", "noa", "nob", "noc",
+    }
+
+    def is_code(tok):
+        return (
+            tok in level_tokens
+            or tok.isdigit()
+            or bool(re.fullmatch(r"[a-z]{1,4}\d{1,3}[a-z]?", tok))
+            or (len(tok) <= 4 and any(ch.isdigit() for ch in tok))
+        )
+
+    codes_a = {t for t in a_tokens if is_code(t)}
+    codes_b = {t for t in b_tokens if is_code(t)}
+    if codes_a != codes_b and (a_tokens - codes_a) & (b_tokens - codes_b):
+        return True
+    return False
+
+
+def _loose_desc_terms(value):
+    terms = set()
+    for word in _clean_text(value).split():
+        terms.add(word)
+        terms.add(_stem_title_word(word))
+    return terms
+
+
+def _qualifier_confirmed(extra, plain_desc, plain_snippet,
+                         qual_desc, qual_snippet):
+    extra_content = {
+        tok for tok in extra
+        if tok not in JOB_STOPWORDS and tok not in _META_QUAL_TOKENS
+        and len(tok) >= 2
+    }
+    if extra_content:
+        described_terms = (
+            _loose_desc_terms(plain_desc) | _loose_desc_terms(qual_desc)
+        )
+        matched = extra_content & described_terms
+        coverage_ok = (
+            (matched and len(matched) == len(extra_content))
+            or (len(extra_content) >= 3
+                and len(matched) / float(len(extra_content)) >= 0.65)
+        )
+        if coverage_ok:
+            containment, shared = _description_content_containment(
+                plain_desc, qual_desc
+            )
+            if shared >= 5 and containment >= 0.4:
+                return True
+    # One board may expose only a short/truncated card snippet while another
+    # has the full description. If most of the snippet's role content is
+    # present in the fuller text, treat the qualifier as confirmed.
+    if plain_snippet and not qual_snippet:
+        containment, shared = _description_content_containment(
+            plain_desc, qual_desc
+        )
+        if shared >= 5 and containment >= 0.5:
+            return True
+    if qual_snippet and not plain_snippet:
+        containment, shared = _description_content_containment(
+            qual_desc, plain_desc
+        )
+        if shared >= 5 and containment >= 0.5:
+            return True
+    return False
+
+
+def _title_match_details(title_a, company_a, title_b, company_b,
+                         desc_a="", desc_b=""):
+    """Return (compatible, strong_match) over normalized title variants."""
+    full_a, bases_a = _title_candidates(title_a, company_a, company_b)
+    full_b, bases_b = _title_candidates(title_b, company_b, company_a)
+
+    def token_set(norm):
+        return frozenset(norm.split())
+
+    full_tokens_a = {token_set(n) for n in full_a if n.split()}
+    full_tokens_b = {token_set(n) for n in full_b if n.split()}
+    if not full_tokens_a or not full_tokens_b:
+        return False, False
+
+    # Exact normalized token-set equality handles punctuation, word order,
+    # plural/repeated words, L2/Tier 2, and board-added decorations.
+    for ta in full_tokens_a:
+        for tb in full_tokens_b:
+            if not _title_tokens_conflict(ta, tb) and ta == tb:
+                return True, True
+
+    # Base-vs-qualified titles (e.g. "Sales Associate" vs
+    # "Sales Associate - Fashion Retail"). Both sides being differently
+    # qualified does not match; only a plain title paired with a base does.
+    matched = False
+    strong = False
+    snippet_a = None
+    snippet_b = None
+    for ta in full_tokens_a:
+        for base_norm, extra in bases_b:
+            tb = token_set(base_norm)
+            if not extra or not tb or _title_tokens_conflict(ta, tb):
+                continue
+            if ta == tb:
+                matched = True
+                if snippet_a is None:
+                    snippet_a = _is_description_snippet(desc_a)
+                    snippet_b = _is_description_snippet(desc_b)
+                if _qualifier_confirmed(
+                        extra, desc_a, snippet_a, desc_b, snippet_b):
+                    strong = True
+    for tb in full_tokens_b:
+        for base_norm, extra in bases_a:
+            ta = token_set(base_norm)
+            if not extra or not ta or _title_tokens_conflict(ta, tb):
+                continue
+            if ta == tb:
+                matched = True
+                if snippet_a is None:
+                    snippet_a = _is_description_snippet(desc_a)
+                    snippet_b = _is_description_snippet(desc_b)
+                if _qualifier_confirmed(
+                        extra, desc_b, snippet_b, desc_a, snippet_a):
+                    strong = True
+    return matched, strong
 
 
 def _titles_match(a, b):
-    if not a or not b:
-        return False
-    if a == b:
-        return True
-    if a in b or b in a:
-        shorter, longer = (a, b) if len(a) <= len(b) else (b, a)
-        if len(shorter) >= 12 and len(shorter) / max(1, len(longer)) >= 0.78:
-            return True
-    return _ratio(a, b) >= 0.92
+    matched, _ = _title_match_details(a, "", b, "")
+    return matched
 
 
 def _descriptions_match(a, b):
@@ -616,11 +1122,17 @@ def _descriptions_match(a, b):
     if a == b:
         return True
     ta, tb = a.split(), b.split()
-    j = _jaccard(_ngrams(ta), _ngrams(tb))
-    if j >= 0.42:
+    na, nb = _ngrams(ta), _ngrams(tb)
+    shared = na & nb
+    if shared and _jaccard(na, nb) >= 0.30:
         return True
-    # Compare bounded prefixes for long descriptions.
-    return _ratio(a[:2500], b[:2500]) >= 0.68
+    # Snippets/prefixes on one board are often contained in a fuller posting
+    # description on another board.
+    if shared:
+        containment = len(shared) / max(1, min(len(na), len(nb)))
+        if len(shared) >= 6 and containment >= 0.65:
+            return True
+    return _ratio(a[:2500], b[:2500]) >= 0.65
 
 
 def _days_between(a, b):
@@ -642,25 +1154,83 @@ def classify_pair(a, b, repost_window_days=DEFAULT_REPOST_WINDOW_DAYS):
     if gap is None:
         gap = _days_between(a.get("first_seen"), b.get("first_seen"))
 
-    ta, tb = normalize_title(a.get("title")), normalize_title(b.get("title"))
-    if not _titles_match(ta, tb):
-        return None
-    ca, cb = normalize_company(a.get("company")), normalize_company(b.get("company"))
-    if not _companies_match(ca, cb):
+    title_match, title_strong = _title_match_details(
+        a.get("title"), a.get("company"), b.get("title"), b.get("company"),
+        a.get("description"), b.get("description"),
+    )
+    if not title_match:
         return None
     if not _locations_compatible(a.get("location"), b.get("location")):
         return None
 
     da, db = _norm_description(a.get("description")), _norm_description(b.get("description"))
     desc_match = _descriptions_match(da, db)
-    if desc_match is False:
-        return None
-    if desc_match is None:
-        # Missing/short description: require very close title + known company.
-        if not (_ratio(ta, tb) >= 0.95 and (ca or cb)):
+    snippet_a = _is_description_snippet(a.get("description"))
+    snippet_b = _is_description_snippet(b.get("description"))
+
+    company_match, company_strong = _company_match_details(
+        a.get("company"), b.get("company")
+    )
+    company_alias_override = False
+    if not company_match and (
+            _source_alias_match(a.get("company"), b.get("source"))
+            or _source_alias_match(b.get("company"), a.get("source"))):
+        # Aggregators sometimes put the source board name in the company field.
+        company_match, company_strong = True, True
+    if not company_match and _company_alias_supported(
+            a.get("company"), a.get("description"),
+            b.get("company"), b.get("description")):
+        company_match = True
+        company_alias_override = True
+    if not company_match:
+        # Near-identical description/title from different company labels can
+        # happen when one board attributes the publisher/aggregator instead of
+        # the real employer. Require one company label to clearly dominate the
+        # text; anonymous/generic identical descriptions stay separate.
+        if title_strong and desc_match is True:
+            containment, shared = _description_content_containment(
+                a.get("description"), b.get("description")
+            )
+            if (shared >= 10 and containment >= 0.85
+                    and _company_label_dominant(
+                        a.get("company"), a.get("description"),
+                        b.get("company"), b.get("description"))):
+                company_match = True
+                company_alias_override = True
+        if not company_match:
             return None
-    elif not desc_match:
+
+    if desc_match is False:
+        # Boards sometimes rewrite/truncate the description for the exact same
+        # role. Allow only confirmed title + company metadata within window.
+        if gap is not None and gap > int(repost_window_days):
+            return None
+        if title_strong and company_strong:
+            return "duplicate"
+        if title_strong and company_match and (snippet_a != snippet_b):
+            raw_snip = a.get("description") if snippet_a else b.get("description")
+            raw_full = b.get("description") if snippet_a else a.get("description")
+            containment, shared = _description_content_containment(
+                raw_snip, raw_full
+            )
+            if shared >= 5 and containment >= 0.5:
+                return "duplicate"
+        if title_strong and company_alias_override:
+            containment, shared = _description_content_containment(
+                a.get("description"), b.get("description")
+            )
+            if shared >= 5 and containment >= 0.5:
+                return "duplicate"
         return None
+    if desc_match is True:
+        # Shared/truncated company boilerplate is not enough to confirm a weak
+        # title match (e.g. "Global L&D Intern" vs "L&D Intern").
+        if not title_strong and (snippet_a or snippet_b):
+            return None
+    if desc_match is None:
+        # Missing description: require very close title + known company.
+        if not (title_strong and (company_strong or a.get("company") or b.get("company"))):
+            return None
 
     if gap is not None and gap > int(repost_window_days):
         return "repost"

@@ -1,13 +1,13 @@
 # Wueh!
 
-Aggregates tech/professional jobs from Kenyan job boards, ATS feeds and LinkedIn into one SQLite database, with a Flask web app for accounts, per-user application tracking, job detail pages and AI-generated application kits (ATS-friendly CV PDF, cover letter PDF and application email).
+Aggregates tech/professional jobs from Kenyan job boards, ATS feeds and LinkedIn into one SQLite database, with a Flask web app for accounts, per-user application tracking, job detail pages and AI-generated application kits (ATS-friendly CV and cover letter as PDF or editable DOCX, plus application email).
 
 ## Stack
 
 - **Web**: Flask + Flask-Login + waitress, session auth (scrypt password hashes)
 - **DB**: SQLite (WAL mode) at `data/jobs.db`
 - **Scraping**: requests/BeautifulSoup/lxml + public RSS/JSON/ATS APIs, short-lived headless Playwright for Google Jobs (no persistent CDP needed), JobSpy + LinkedIn guest endpoints, `nodriver` headless (private Xvfb optional) for WAF-protected UNICEF/WhatJobs/ReliefWeb, optional `camoufox`
-- **AI**: Gemini (primary) → Groq → OpenRouter free tiers with SQLite-backed rate limiting and caching; `fpdf2` for PDFs
+- **AI**: Gemini (primary) → Groq → OpenRouter free tiers with SQLite-backed rate limiting and caching; `fpdf2` for PDFs and `python-docx` for editable DOCX downloads
 
 ## Setup
 
@@ -70,7 +70,7 @@ Open http://127.0.0.1:9090 — you will be redirected to sign in/register.
 
 - **CI** (`.github/workflows/ci.yml`): on pushes/PRs to `master`, installs `requirements.txt` on Python 3.13 and runs `python -m pytest -q`.
 - **Deploy** (`.github/workflows/deploy.yml`): after a successful CI run on `master` (or manual `workflow_dispatch`), rsyncs the application over SSH to the OCI Always Free server and runs `deploy/remote_deploy.sh`.
-- `deploy/remote_deploy.sh` installs/updates the Python venv, refreshes dependencies from `requirements.txt`, installs/restarts the `deploy/wueh.service` systemd unit (`api.py --host 0.0.0.0 --port 80`), installs `/etc/cron.d/wueh` from `deploy/wueh.cron` (per-user lookup + distribution every 6h), and verifies `http://127.0.0.1/api/health`.
+- `deploy/remote_deploy.sh` installs/updates the Python venv, refreshes dependencies from `requirements.txt`, installs/restarts the `deploy/wueh.service` systemd unit (`api.py --host 0.0.0.0 --port 80`), installs `/etc/cron.d/wueh` from `deploy/wueh.cron` (independent per-user full-source scrapes twice daily), and verifies `http://127.0.0.1/api/health`.
 - Local secrets/state are never synced: `.env`, `data/jobs.db*`, `data/scanned_pages.db*`, `data/generated/`, logs and `output/` are excluded; the server keeps its own `.env` and database. `.env` must exist in the deploy directory before the first deploy.
 - Required GitHub repository secrets: `OCI_HOST`, `OCI_USER`, `OCI_SSH_KEY` (dedicated deploy private key); optional `OCI_PORT` (default 22). Optional repository variable: `DEPLOY_PATH` (default `/opt/wueh`).
 - Server prerequisites: Oracle Linux/Ubuntu user with passwordless sudo, `rsync`, Python 3.10+ and `python3 -m venv`; the deployed service needs outbound/inbound access for the web app when Cloudflare origin routing is added.
@@ -127,11 +127,12 @@ Every job card opens `/job?url=<job url>` (login required) when clicked, via its
 - One AI call produces: tailored ATS-friendly CV content, tailored cover letter, and a short application email saying the CV and cover letter are attached.
 - **Volunteering stays out of Work Experience**: the AI system/user prompt explicitly forbids placing volunteering, volunteer roles, community service or unpaid activities under `cv.experience`; they go only in the separate `cv.volunteer` / **Volunteer Experience** section. `app/cv.py` normalizes that section into text/PDF and has a safety net that moves generic misplaced `Volunteer` entries out of Experience (without moving paid roles such as `Volunteer Coordinator`).
 - `fpdf2` renders single-column, selectable-text, no-tables/graphics PDFs (Helvetica, Latin-1 sanitised) under `data/generated/user_<uid>/<hash>/cv.pdf` and `cover_letter.pdf`.
+- **Editable DOCX downloads**: the same CV and cover-letter content can be downloaded as Word `.docx` files built on demand from the stored document text with `python-docx` (so older cached kits work too). The job page shows **Download CV DOCX** and **Download cover letter DOCX** links beside the PDF links.
 - Results are cached per `(user, job)`; clicking **Regenerate** sends `force: true` to create a new version (counts against quota).
 - Endpoints:
   - `GET /job?url=...` — job detail page
-  - `POST /api/jobs/generate` `{url, force?}` → `{ok, cached, cv:{text,pdf_url}, cover_letter:{text,pdf_url}, email:{subject,body}, provider, model, generated_at, limits:{user_remaining_today}}`
-  - `GET /api/jobs/artifacts/<id>/cv.pdf` and `/cover_letter.pdf` — owner-only downloads
+  - `POST /api/jobs/generate` `{url, force?}` → `{ok, cached, cv:{text,pdf_url,docx_url}, cover_letter:{text,pdf_url,docx_url}, email:{subject,body}, provider, model, generated_at, limits:{user_remaining_today}}`
+  - `GET /api/jobs/artifacts/<id>/cv.pdf`, `/cover_letter.pdf`, `/cv.docx`, `/cover_letter.docx` — owner-only downloads (DOCX is editable Word format)
 - Existing dashboard routes: `GET /api/jobs`, `GET /api/status`, `POST /api/status` (`{url, status}` where status is `applied`/`ignored`/null), `PUT /api/status`, `DELETE /api/status/<url>`.
 
 ### Direct posting links (server-side cache)
@@ -253,10 +254,13 @@ Blocked/spam sources (`bebee`, `cosmoquick`) are filtered in `normalize.py`; `ru
 - Live run on the current pool: 96 checked, 57 verified, 34 dates corrected, 0 stale; unverified were Google panels (26), Work.ke (5), LinkedIn (8). Default staleness cutoff is now **30 days** (`--days 30`).
 
 **Duplicate vs repost cleanup** (`python maintenance.py --dedupe`):
-- Lightweight stdlib-only similarity (normalized title/company/location + 4-gram description Jaccard/SequenceMatcher) clusters near-identical jobs.
-- Jobs posted within **21 days** of each other (`--repost-window-days`) with matching title/company/location/description are merged into the most complete/verified record; user `job_status` and `generated_documents` are migrated to the survivor so applied/ignored state and generated kits are preserved.
-- The same role reappearing **outside** the window is treated as a valid **repost** and kept as a separate listing.
-- `cron.sh` runs `--dedupe` after each scrape; manual options:
+- **Automatic after every job run**: `run.py`, `user_search.py` (after the parent stores the union of user scrapes, before enrichment/distribution), and `user_cron.py` all run `dedupe_database()` automatically after storing jobs. `cron.sh` also keeps an explicit `maintenance.py --dedupe` pass. Duplicate rows are merged immediately instead of waiting for a manual cleanup.
+- **Title normalization**: strips punctuation, HTML entities and `&`, expands abbreviations (`mt`→Mount, `sr`→Senior, etc.), handles plural stemming, `Fullstack`/`Full-Stack`, `Backend`/`Front-End`/`DevOps`, `L2`/`Tier 2`/`Level 2`, board decorations (`Role at Company`, `Job Company`, `Application`, `NGO Job`), compensation badges `(200K)`, and meta parentheticals (`(Multiple Roles and Seniority Levels)`, `(Remote)`, `(Kenya-based)` with evidence).
+- **Company aliases**: ignores legal/noise suffixes and generic descriptors so `Palladium International` / `Palladium Group` / `Palladium: Make It Possible` resolve together; matches acronyms (`CITAM` ↔ Christ Is the Answer Ministries, `DTB` ↔ Diamond Trust Bank, `WUSC/EUMC`, `UNEP`, `NTT`); detects publisher/placeholder company columns (`ReliefWeb`, `Confidential`, source board names like `BrighterMonday`) by checking which company actually dominates the descriptions.
+- **Guardrails against over-merging**: grade suffixes (`Engineer II` vs `III`, `P3` vs `NOD`) conflict; differently qualified roles (`Business Solutions Architect - Finance` vs `- Loyalty and CRM`, `Research Assistant - Governance` vs `- Macroeconomics`) stay separate; plain-vs-qualified titles (`Sales Associate` vs `Sales Associate - Fashion Retail`, `Fullstack Developer` vs `(Flutter, Next.js, Go, Python)`) require the qualifier to be supported by the description/role overlap; shared truncated boilerplate cannot confirm a weak title match; remote/country-wide/multi-location rows (`Remote, EMEA`, `Kenya (+182 others)`) are compatible with city rows but distinct cities (`Nairobi` vs `Kisumu`) are not.
+- **Description matching**: normalized 4-gram Jaccard/containment, bounded SequenceMatcher, role-content token containment, and near-identical description override only when one company label clearly dominates the text (for mislabelled aggregator/publisher rows).
+- Jobs posted within **21 days** of each other (`--repost-window-days`) are merged into the most complete/verified record; user `job_status`, `user_jobs` feed membership, `generated_documents`, and `ai_usage` are migrated to the survivor so applied/ignored state and generated kits are preserved. The same role reappearing **outside** the window is treated as a valid **repost** and kept as a separate listing.
+- Current live pool cleanup (2026-12-27): **415 stored jobs → 58 duplicate clusters / 94 rows merged → 321 remaining** (1 repost pair kept); manual options:
 
 ```bash
 python maintenance.py --dedupe --dry-run          # preview clusters
@@ -270,7 +274,7 @@ python maintenance.py --sync-myjobmag --keywords "software developer" --days 30
 python maintenance.py --all --days 30
 ```
 
-Live dry-run/apply found 8 cross-source duplicate clusters (13 rows removed, e.g. Fuzu↔BrighterMonday, Google↔LinkedIn, Ashby/M-KOPA↔LinkedIn); 0 reposts in that pool.
+The automatic post-run pass keeps this pool clean on every scrape; user feeds and statuses survive merges unchanged.
 
 ## DB schema
 
@@ -318,5 +322,5 @@ kenyan-job-finder/
 
 - Google Jobs is currently IP-blocked (`/sorry` CAPTCHA) on this host for headless Chrome, headed Chrome under Xvfb, camoufox and requests. The scraper handles this gracefully; use an unblocked/residential egress or `GOOGLE_JOBS_PROXY` where appropriate. No CAPTCHA bypass is implemented. Because stored GoogleJobs URLs are synthesized Google search pages, link resolution uses cross-source exact/fuzzy matching, description apply URLs and handled provider lookups (MyJobMag, LinkedIn guest search, Jobgether API); unmatched rows show Posting link unavailable rather than a dead Google link. Other providers (BeBee, Expertini, Great Kenya Jobs, Jobfern, WhatJobs, KaziPilot, Opportunihub, Cazini, Scrums, etc.) are intentionally not all chased; blocked/dead ones remain unresolved (or expired/removed when verified). MyJobMag `robots.txt` disallows `/?*` and `/search/jobs?*`, so its client stays low-volume/on-demand only.
 - UNICEF requires a real browser (`nodriver`) and system Chrome/Chromium; Xvfb is started automatically when no display is available. Camoufox is optional (large browser download) and not required.
-- CV profile is deliberately fictional and easily replaceable; generated documents should be reviewed before sending. No email is sent automatically — the app returns the email subject/body for you to send with the PDFs attached.
+- Generated documents use the logged-in user's saved profile and should still be reviewed before sending. No email is sent automatically — the app returns the email subject/body for you to send with the PDF/DOCX attachments.
 - Free-tier quotas can change; the defaults above were verified against live provider endpoints/docs on 2026-12-25 and are env-overridable.

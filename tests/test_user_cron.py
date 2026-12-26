@@ -505,3 +505,62 @@ def test_online_lookup_uses_capped_desired_titles(tmp_path, monkeypatch):
     )
     assert searches == ["Research Intern", "Policy Intern"]
     assert bm_searches == [["Research Intern", "Policy Intern"]]
+
+
+def test_user_cron_auto_dedupes_after_store(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "jobs.db")
+    init_db(db_path)
+    conn = get_db(db_path)
+    try:
+        uid = _seed_complete_user(conn)
+        conn.commit()
+    finally:
+        conn.close()
+
+    desc = (
+        "Build reliable backend services, design APIs, maintain databases, write "
+        "automated tests, review code and collaborate with product and design teams "
+        "to deliver scalable software for customers across Kenya and the region."
+    ) * 3
+
+    def fake_search(query, **kwargs):
+        if query == "Software Engineer":
+            return [
+                {
+                    "url": "https://ex.test/new-a",
+                    "title": "Senior Software Engineer",
+                    "company": "NewCo", "location": "Nairobi",
+                    "date_posted": "2026-12-25", "source": "MyJobMag",
+                    "description": desc, "job_id": "new-a",
+                },
+                {
+                    "url": "https://ex.test/new-b",
+                    "title": "Senior Software Engineer",
+                    "company": "NewCo", "location": "Nairobi",
+                    "date_posted": "2026-12-25", "source": "MyJobMag",
+                    "description": desc, "job_id": "new-b",
+                },
+            ]
+        return []
+
+    monkeypatch.setattr(user_cron, "search_myjobmag", fake_search)
+    monkeypatch.setattr(
+        user_cron, "verify_myjobmag_jobs", lambda jobs, **kw: jobs
+    )
+    monkeypatch.setattr(
+        user_cron, "lookup_brightermonday", lambda *a, **kw: []
+    )
+    monkeypatch.setattr(
+        user_cron, "_resolve_and_classify_new", lambda **kw: {}
+    )
+
+    stats = user_cron.run_user_cron(db_path=db_path, enrich=True)
+    assert stats["dedupe"]["removed"] == 1
+    conn = get_db(db_path)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 1
+        assert conn.execute(
+            "SELECT COUNT(*) FROM user_jobs WHERE user_id = ?", (uid,)
+        ).fetchone()[0] == 1
+    finally:
+        conn.close()

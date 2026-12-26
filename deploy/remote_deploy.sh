@@ -43,7 +43,7 @@ else
   exit 1
 fi
 
-# Install the per-user lookup/distribution cron job (every 6h).
+# Install the independent per-user full-source scrape cron job (twice daily).
 CRON_PATH="/etc/cron.d/wueh"
 if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
   TMP_CRON="$(mktemp)"

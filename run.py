@@ -818,6 +818,15 @@ def main():
 
     store_in_sqlite(merged, args.db)
 
+    # Automatically merge near-duplicate cross-board/reposted listings.
+    try:
+        from maintenance import dedupe_database
+        dedupe_stats = dedupe_database(args.db, log=lgr)
+        lgr.info("Dedupe after scrape: %s", dedupe_stats)
+        print("Dedupe:", json.dumps(dedupe_stats, sort_keys=True))
+    except Exception as e:
+        lgr.warning("Auto-dedupe skipped: %s", e)
+
     # Cache public direct posting links for jobs missing them (no logins used).
     try:
         from app.direct_links import resolve_database_links

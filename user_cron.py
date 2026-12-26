@@ -355,6 +355,7 @@ def run_user_cron(db_path="./data/jobs.db", days_limit=DEFAULT_DAYS,
     lookup_state = {}
     collected_urls = set()
     lookup_error = None
+    dedupe_stats = {}
     try:
         if not skip_lookup:
             collected, lookup_state, collected_urls = _lookup_profiles(
@@ -370,10 +371,13 @@ def run_user_cron(db_path="./data/jobs.db", days_limit=DEFAULT_DAYS,
                 "User cron: stored %d new posting(s) (%s inserted, %s updated)",
                 len(collected), stored.get("inserted", 0), stored.get("updated", 0),
             )
-            if enrich and collected_urls:
-                _resolve_and_classify_new(
-                    db_path, new_urls=collected_urls, log=log
-                )
+        from maintenance import dedupe_database
+        dedupe_stats = dedupe_database(db_path, log=log)
+        log.info("User cron: dedupe after store: %s", dedupe_stats)
+        if collected and enrich and collected_urls:
+            _resolve_and_classify_new(
+                db_path, new_urls=collected_urls, log=log
+            )
     except Exception as exc:
         lookup_error = str(exc)
         log.exception("User cron: lookup/store failed: %s", exc)
@@ -466,6 +470,7 @@ def run_user_cron(db_path="./data/jobs.db", days_limit=DEFAULT_DAYS,
     return {
         "checked_users": len(users_out),
         "new_jobs_stored": len(collected),
+        "dedupe": dedupe_stats,
         "users": users_out,
         "elapsed_seconds": elapsed,
     }
