@@ -8,6 +8,7 @@ to Latin-1 so arbitrary LLM output cannot crash the PDF writer.
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import re
 from datetime import datetime, timezone
@@ -669,3 +670,122 @@ def job_artifact_dir(base_dir, user_id, job_url):
     """Return ``<base_dir>/user_<uid>/<sha256(job_url)[:16]>`` (absolute)."""
     digest = hashlib.sha256(str(job_url).encode("utf-8")).hexdigest()[:16]
     return os.path.join(os.path.abspath(base_dir), f"user_{int(user_id)}", digest)
+
+# ---------------------------------------------------------------------------
+# Editable DOCX downloads (CV + cover letter)
+# ---------------------------------------------------------------------------
+
+_CV_HEADINGS = {
+    "SUMMARY", "SKILLS", "EXPERIENCE", "VOLUNTEER EXPERIENCE",
+    "EDUCATION", "CERTIFICATIONS",
+}
+
+
+def _docx_new_document():
+    from docx import Document
+    from docx.shared import Inches, Pt
+
+    doc = Document()
+    for section in doc.sections:
+        section.top_margin = Inches(0.65)
+        section.bottom_margin = Inches(0.65)
+        section.left_margin = Inches(0.75)
+        section.right_margin = Inches(0.75)
+    normal = doc.styles["Normal"]
+    normal.font.name = "Calibri"
+    normal.font.size = Pt(10.5)
+    return doc
+
+
+def _docx_add_paragraph(doc, text="", *, bold=False, italic=False, size=10.5,
+                        before=0, after=2, style=None):
+    from docx.shared import Pt
+
+    paragraph = doc.add_paragraph(style=style) if style else doc.add_paragraph()
+    paragraph.paragraph_format.space_before = Pt(before)
+    paragraph.paragraph_format.space_after = Pt(after)
+    run = paragraph.add_run(str(text or ""))
+    run.bold = bool(bold)
+    run.italic = bool(italic)
+    run.font.size = Pt(size)
+    return paragraph
+
+
+def build_cv_docx_bytes(cv_text):
+    """Build an editable DOCX CV from the rendered plain-text CV."""
+    doc = _docx_new_document()
+    lines = str(cv_text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    index = 0
+    # Header block: name, optional headline, contact line(s) until blank line.
+    header = []
+    while index < len(lines) and lines[index].strip():
+        header.append(lines[index].strip())
+        index += 1
+    for pos, line in enumerate(header):
+        if pos == 0:
+            _docx_add_paragraph(doc, line, bold=True, size=18, after=2)
+        elif " | " in line or "@" in line or "+" in line:
+            _docx_add_paragraph(doc, line, size=9.5, after=2)
+        else:
+            _docx_add_paragraph(doc, line, size=11, after=2)
+    if header:
+        _docx_add_paragraph(doc, "", size=6, after=4)
+
+    in_section = ""
+    last_was_heading = False
+    for raw in lines[index:]:
+        line = raw.strip()
+        if not line:
+            last_was_heading = False
+            continue
+        upper = line.upper()
+        if upper in _CV_HEADINGS:
+            in_section = upper
+            _docx_add_paragraph(doc, upper, bold=True, size=11, before=9, after=3)
+            last_was_heading = True
+            continue
+        if line.startswith(("- ", "• ", "* ")):
+            _docx_add_paragraph(
+                doc, line[2:].strip(), size=10.5, after=1, style="List Bullet"
+            )
+            last_was_heading = False
+            continue
+        if " | " in line:
+            _docx_add_paragraph(doc, line, italic=True, size=9.8, after=1)
+        elif (last_was_heading and in_section in (
+                "EXPERIENCE", "VOLUNTEER EXPERIENCE", "EDUCATION")):
+            _docx_add_paragraph(doc, line, bold=True, size=10.8, after=1)
+        else:
+            _docx_add_paragraph(doc, line, size=10.5, after=2)
+        last_was_heading = False
+
+    buf = io.BytesIO()
+    doc.save(buf)
+    buf.seek(0)
+    return buf
+
+
+def build_cover_letter_docx_bytes(cover_text):
+    """Build an editable DOCX cover letter from the rendered plain text."""
+    doc = _docx_new_document()
+    lines = str(cover_text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    first_nonempty = True
+    for raw in lines:
+        line = raw.rstrip()
+        if not line.strip():
+            _docx_add_paragraph(doc, "", size=6, after=0)
+            continue
+        stripped = line.strip()
+        if first_nonempty:
+            _docx_add_paragraph(doc, stripped, bold=True, size=16, after=2)
+            first_nonempty = False
+        elif stripped.lower().startswith("re:"):
+            _docx_add_paragraph(doc, stripped, bold=True, size=10.5, before=4, after=4)
+        elif "@" in stripped or re.match(r"^\+?[\d\s().-]{7,}$", stripped):
+            _docx_add_paragraph(doc, stripped, size=9.5, after=2)
+        else:
+            _docx_add_paragraph(doc, stripped, size=10.5, after=3)
+    buf = io.BytesIO()
+    doc.save(buf)
+    buf.seek(0)
+    return buf

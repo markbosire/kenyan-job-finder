@@ -5,11 +5,13 @@ All HTTP is mocked; every test uses a temp SQLite DB and temp generated dir.
 
 import copy
 import hashlib
+import io
 import json
 import os
 import re
 import sqlite3
 import sys
+import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -1651,3 +1653,56 @@ def test_candidate_profile_from_db_splits_volunteering_and_contact():
     messages = ai.build_messages(job_dict("https://example.com/jobs/grace"), candidate)
     assert "Champions for SDGs" in messages[1]["content"]
     assert "Grace Mumbua Mutua" in messages[1]["content"]
+
+def test_editable_docx_downloads_for_cv_and_cover_letter(
+    client, mock_ai, db_path
+):
+    url = "https://example.com/jobs/docx-1"
+    insert_job(db_path, url, title="Policy Research Assistant", company="KIPPRA")
+    assert register(client, email="docx@example.com").status_code == 201
+    resp = client.post("/api/jobs/generate", json={"url": url})
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    data = resp.get_json()
+    assert data["cv"]["docx_url"] == data["cv"]["pdf_url"].replace(".pdf", ".docx")
+    assert data["cover_letter"]["docx_url"] == (
+        data["cover_letter"]["pdf_url"].replace(".pdf", ".docx")
+    )
+    for kind, url_key, label in (
+        ("cv", "docx_url", "CV"),
+        ("cover_letter", "docx_url", "Cover_Letter"),
+    ):
+        art = client.get(data[kind][url_key])
+        assert art.status_code == 200
+        assert art.mimetype == (
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        )
+        assert art.data.startswith(b"PK")
+        assert f"_{label}.docx" in art.headers.get("Content-Disposition", "")
+        with zipfile.ZipFile(io.BytesIO(art.data)) as zf:
+            xml = zf.read("word/document.xml").decode("utf-8", "replace")
+        if kind == "cv":
+            assert "AMINA APPLICANT" in xml
+            assert "SUMMARY" in xml
+            assert "EXPERIENCE" in xml
+            assert "Led design and delivery" in xml
+        else:
+            assert "Amina Applicant" in xml
+            assert "Dear Hiring Manager" in xml
+        art.close()
+    # Unknown artifact kind remains 404.
+    assert client.get(f"/api/jobs/artifacts/{data['cv']['docx_url'].split('/')[4]}/other.docx").status_code == 404
+
+
+def test_docx_download_requires_owner_and_auth(client, mock_ai, db_path):
+    url = "https://example.com/jobs/docx-auth-1"
+    insert_job(db_path, url)
+    assert register(client, email="owner@example.com").status_code == 201
+    resp = client.post("/api/jobs/generate", json={"url": url})
+    assert resp.status_code == 200
+    docx_url = resp.get_json()["cv"]["docx_url"]
+    doc_id = docx_url.split("/")[4]
+    assert client.post("/api/auth/logout").status_code == 200
+    assert client.get(docx_url).status_code == 401
+    assert register(client, email="other@example.com").status_code == 201
+    assert client.get(docx_url).status_code in (403, 404)
+    assert client.get(f"/api/jobs/artifacts/{doc_id}/missing.docx").status_code == 404

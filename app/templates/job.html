@@ -115,6 +115,7 @@
   .download-link:hover{border-bottom:1px solid var(--green);}
   .download-link:focus-visible{outline:2px solid var(--green);outline-offset:3px;border-radius:2px;}
   .download-link[hidden]{display:none;}
+  .download-links{display:inline-flex;align-items:center;gap:12px;flex-wrap:wrap;}
   .output-body{padding:20px 22px;}
   .output-text{font-family:'IBM Plex Sans',sans-serif;font-size:13.5px;line-height:1.7;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;}
   .email-subject{font-family:'IBM Plex Sans',sans-serif;font-weight:500;font-size:14px;color:var(--ink);margin-bottom:10px;overflow-wrap:anywhere;}
@@ -170,7 +171,9 @@
 {% set uemail = (user.get('email') if user else '') or '' %}
 {% set job_status = (job.status or '') if job else '' %}
 {% set cv_url_raw = ex.get('cv_pdf_url') or '' %}
+{% set cv_docx_raw = ex.get('cv_docx_url') or '' %}
 {% set cover_url_raw = ex.get('cover_pdf_url') or '' %}
+{% set cover_docx_raw = ex.get('cover_docx_url') or '' %}
 <header class="navbar">
   <div class="nav-inner">
     <a class="nav-brand" href="/">Wueh!</a>
@@ -272,11 +275,18 @@
         <div class="output-frame">
           <div class="output-head">
             <h2>CV</h2>
+            <div class="download-links">
             {% if cv_url_raw.startswith('http://') or cv_url_raw.startswith('https://') or (cv_url_raw.startswith('/') and not cv_url_raw.startswith('//')) %}
             <a id="cv-download" class="download-link" href="{{ cv_url_raw }}" target="_blank" rel="noopener noreferrer">Download CV PDF &darr;</a>
             {% else %}
             <a id="cv-download" class="download-link" target="_blank" rel="noopener noreferrer" hidden>Download CV PDF &darr;</a>
             {% endif %}
+            {% if cv_docx_raw.startswith('http://') or cv_docx_raw.startswith('https://') or (cv_docx_raw.startswith('/') and not cv_docx_raw.startswith('//')) %}
+            <a id="cv-docx-download" class="download-link" href="{{ cv_docx_raw }}" target="_blank" rel="noopener noreferrer">Download CV DOCX &darr;</a>
+            {% else %}
+            <a id="cv-docx-download" class="download-link" target="_blank" rel="noopener noreferrer" hidden>Download CV DOCX &darr;</a>
+            {% endif %}
+            </div>
           </div>
           <div class="output-body">
             <pre id="cv-text" class="output-text">{{ ex.get('cv_text') or '' }}</pre>
@@ -286,11 +296,18 @@
         <div class="output-frame">
           <div class="output-head">
             <h2>Cover letter</h2>
+            <div class="download-links">
             {% if cover_url_raw.startswith('http://') or cover_url_raw.startswith('https://') or (cover_url_raw.startswith('/') and not cover_url_raw.startswith('//')) %}
             <a id="cover-download" class="download-link" href="{{ cover_url_raw }}" target="_blank" rel="noopener noreferrer">Download cover letter PDF &darr;</a>
             {% else %}
             <a id="cover-download" class="download-link" target="_blank" rel="noopener noreferrer" hidden>Download cover letter PDF &darr;</a>
             {% endif %}
+            {% if cover_docx_raw.startswith('http://') or cover_docx_raw.startswith('https://') or (cover_docx_raw.startswith('/') and not cover_docx_raw.startswith('//')) %}
+            <a id="cover-docx-download" class="download-link" href="{{ cover_docx_raw }}" target="_blank" rel="noopener noreferrer">Download cover letter DOCX &darr;</a>
+            {% else %}
+            <a id="cover-docx-download" class="download-link" target="_blank" rel="noopener noreferrer" hidden>Download cover letter DOCX &darr;</a>
+            {% endif %}
+            </div>
           </div>
           <div class="output-body">
             <pre id="cover-text" class="output-text">{{ ex.get('cover_letter_text') or '' }}</pre>
@@ -338,7 +355,9 @@
   const cvText = document.getElementById('cv-text');
   const coverText = document.getElementById('cover-text');
   const cvDownload = document.getElementById('cv-download');
+  const cvDocxDownload = document.getElementById('cv-docx-download');
   const coverDownload = document.getElementById('cover-download');
+  const coverDocxDownload = document.getElementById('cover-docx-download');
   const emailSubject = document.getElementById('email-subject');
   const emailBody = document.getElementById('email-body');
   const copyBtn = document.getElementById('copy-email');
@@ -435,7 +454,9 @@
     emailSubject.textContent = email.subject ? ('Subject: ' + email.subject) : 'Subject: (not provided)';
     emailBody.textContent = email.body || '';
     setDownloadLink(cvDownload, cv.pdf_url);
+    setDownloadLink(cvDocxDownload, cv.docx_url);
     setDownloadLink(coverDownload, cover.pdf_url);
+    setDownloadLink(coverDocxDownload, cover.docx_url);
     if (emptyState) emptyState.hidden = true;
     outputs.hidden = false;
     const limits = data.limits || {};
@@ -449,7 +470,9 @@
   if (existing){
     renderEmail();
     setDownloadLink(cvDownload, existing.cv_pdf_url);
+    setDownloadLink(cvDocxDownload, existing.cv_docx_url);
     setDownloadLink(coverDownload, existing.cover_pdf_url);
+    setDownloadLink(coverDocxDownload, existing.cover_docx_url);
     outputs.hidden = false;
     if (emptyState) emptyState.hidden = true;
     generateLabel.textContent = REGEN_LABEL;

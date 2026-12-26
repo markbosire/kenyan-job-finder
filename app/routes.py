@@ -61,7 +61,9 @@ def _existing_payload(doc):
         "email_subject": doc["email_subject"],
         "email_body": doc["email_body"],
         "cv_pdf_url": f"/api/jobs/artifacts/{doc['id']}/cv.pdf",
+        "cv_docx_url": f"/api/jobs/artifacts/{doc['id']}/cv.docx",
         "cover_pdf_url": f"/api/jobs/artifacts/{doc['id']}/cover_letter.pdf",
+        "cover_docx_url": f"/api/jobs/artifacts/{doc['id']}/cover_letter.docx",
         "provider": doc["provider"],
         "model": doc["model"],
         "created_at": doc["created_at"],
@@ -706,10 +708,12 @@ def generate_job_application():
             "cv": {
                 "text": result["cv_text"],
                 "pdf_url": f"/api/jobs/artifacts/{doc_id}/cv.pdf",
+                "docx_url": f"/api/jobs/artifacts/{doc_id}/cv.docx",
             },
             "cover_letter": {
                 "text": result["cover_letter_text"],
                 "pdf_url": f"/api/jobs/artifacts/{doc_id}/cover_letter.pdf",
+                "docx_url": f"/api/jobs/artifacts/{doc_id}/cover_letter.docx",
             },
             "email": {
                 "subject": result["email_subject"],
@@ -727,7 +731,7 @@ def generate_job_application():
 @login_required
 @profile_complete_required
 def job_artifact(doc_id, kind):
-    if kind not in ("cv.pdf", "cover_letter.pdf"):
+    if kind not in ("cv.pdf", "cover_letter.pdf", "cv.docx", "cover_letter.docx"):
         abort(404)
     conn = get_db(current_app.config["DATABASE"])
     try:
@@ -739,13 +743,32 @@ def job_artifact(doc_id, kind):
     # Do not reveal whether another user's document exists.
     if doc is None or doc["user_id"] != current_user.id:
         abort(404)
-    path = doc["cv_pdf_path"] if kind == "cv.pdf" else doc["cover_pdf_path"]
-    if not path or not os.path.isfile(path):
-        abort(404)
     profile_name = load_candidate_profile(
         current_app.config["DATABASE"], current_user.id
     ).get("full_name") or "Candidate"
     name = profile_name.replace(" ", "_")
+    if kind.endswith(".docx"):
+        is_cv = kind == "cv.docx"
+        buf = (
+            cv.build_cv_docx_bytes(doc["cv_text"])
+            if is_cv else cv.build_cover_letter_docx_bytes(doc["cover_letter_text"])
+        )
+        label = "CV" if is_cv else "Cover_Letter"
+        response = send_file(
+            buf,
+            mimetype=(
+                "application/vnd.openxmlformats-officedocument"
+                ".wordprocessingml.document"
+            ),
+            as_attachment=True,
+            download_name=f"{name}_{label}.docx",
+            max_age=0,
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    path = doc["cv_pdf_path"] if kind == "cv.pdf" else doc["cover_pdf_path"]
+    if not path or not os.path.isfile(path):
+        abort(404)
     label = "CV" if kind == "cv.pdf" else "Cover_Letter"
     response = send_file(
         path,
