@@ -117,3 +117,9 @@ and **Communications & Advocacy** (press officer/correspondent).
   GoogleJobs, UNICEF, WhatJobs, ReliefWeb; all other sources were invoked
   (some returned 0/relevance-dropped: CorporateStaffing, CodingKenya, Ashby,
   Workday etc.). Local has Playwright browser availability depending on host.
+
+## 2026-12-27 auto-dedupe upgrade
+- Replaced the narrow dedupe matcher with general normalization/alias/qualifier/description rules (company aliases/acronyms/publisher attribution, L2/Tier 2, Title `at Company` decorations, compensation badges, grade conflicts, distinct qualifiers/divisions/cities, remote/multi-location compatibility, snippet-boilerplate guard).
+- Auto-dedupe now runs after every job run: `run.py` main, `user_search.py` parent after storing the union and before enrichment/distribution, and `user_cron.py` after storing.
+- Production cleanup applied: 415 stored jobs -> 58 duplicate clusters / 94 rows merged -> 321 jobs; feeds 85/88 -> 62/68; 1 valid repost pair kept; 2 production generated documents and 1 job status preserved. Second run is idempotent (0 clusters).
+- Verified live: `/api/health` OK, Grace feed 68 jobs, `/api/jobs/artifacts/2/cv.docx` and `/cover_letter.docx` return editable DOCX files. Full test suite: 146 passed.
