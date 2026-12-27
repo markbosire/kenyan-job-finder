@@ -14,7 +14,6 @@ set +a
 BATCH_SIZE="${SEARCH_ROTATION_BATCH_SIZE:-8}"
 TIMEOUT="${SEARCH_ROTATION_TIMEOUT:-2400}"
 RC=0
+# This script only updates jobs; WhatsApp alerts run separately via whatsapp_cron.sh.
 python user_search.py --rotation --batch-size "$BATCH_SIZE" --timeout "$TIMEOUT" "$@" || RC=$?
-# Send any eligible notifications after the batch.
-python whatsapp_notify.py >> ./data/whatsapp.log 2>&1 || true
 exit "$RC"
