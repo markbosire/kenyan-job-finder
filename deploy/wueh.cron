@@ -1,9 +1,19 @@
 SHELL=/bin/bash
 MAILTO=""
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-# Every 30 minutes: advance each profile's search-title rotation batch (all sources).
-# This job only updates the job pool/feeds; it does not send WhatsApp messages.
+# Job discovery/update only — every 30 minutes. Never sends WhatsApp messages.
 */30 * * * * __APP_USER__ cd __APP_DIR__ && bash job_cron.sh
-# Separate WhatsApp alert schedule. whatsapp_notify.py respects each user's
-# profile alert settings (phone, frequency, alert levels, applied/ignored/sent).
-*/5 * * * * __APP_USER__ cd __APP_DIR__ && bash whatsapp_cron.sh
+
+# WhatsApp alert schedules mirror the user profile setting (times are UTC):
+# on_post  : follows the 30-minute job-search cadence (25 min after each search slot)
+# hourly   : top of every hour
+# every_2h : every 2 hours
+# every_6h : every 6 hours
+# twice_daily : 05:15 and 17:15 UTC = 08:15 and 20:15 EAT
+# daily    : 05:20 UTC = 08:20 EAT
+25,55 * * * * __APP_USER__ cd __APP_DIR__ && bash whatsapp_cron.sh on_post
+0 * * * * __APP_USER__ cd __APP_DIR__ && bash whatsapp_cron.sh hourly
+5 */2 * * * __APP_USER__ cd __APP_DIR__ && bash whatsapp_cron.sh every_2h
+10 */6 * * * __APP_USER__ cd __APP_DIR__ && bash whatsapp_cron.sh every_6h
+15 5,17 * * * __APP_USER__ cd __APP_DIR__ && bash whatsapp_cron.sh twice_daily
+20 5 * * * __APP_USER__ cd __APP_DIR__ && bash whatsapp_cron.sh daily

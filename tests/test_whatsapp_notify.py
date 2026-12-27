@@ -292,3 +292,74 @@ def test_send_whatsapp_message_posts_to_local_service(monkeypatch):
         assert False, "expected NotificationError"
     except wn.NotificationError as exc:
         assert "not connected" in str(exc)
+
+
+def test_whatsapp_frequency_filter_only_processes_matching_users(tmp_path):
+    db_path, uid1 = _make_db(tmp_path)
+    conn = get_db(db_path)
+    try:
+        _add_profile(conn, uid1, phone="+254700000001", frequency="hourly")
+        _add_job(conn, "https://ex.test/hourly", "Data Entry Clerk",
+                 first_delivered="2026-12-27T00:10:00Z", uid=uid1)
+        conn.execute(
+            "INSERT INTO users (email, name, password_hash) VALUES ('daily@example.com', 'Daily', 'x')"
+        )
+        uid2 = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        _add_profile(conn, uid2, phone="+254700000002", frequency="daily")
+        _add_job(conn, "https://ex.test/daily", "Data Entry Clerk",
+                 first_delivered="2026-12-27T00:10:00Z", uid=uid2)
+        conn.commit()
+    finally:
+        conn.close()
+
+    sent = []
+    now = datetime(2026, 12, 27, 1, 0, tzinfo=timezone.utc)
+    stats = wn.run_notifications(
+        db_path, now=now,
+        send_func=lambda phone, text: sent.append(phone) or "id",
+        frequency_filter="hourly",
+    )
+    assert stats["users_checked"] == 1
+    assert stats["sent"] == 1
+    assert sent == ["+254700000001"]
+
+    stats2 = wn.run_notifications(
+        db_path, now=now,
+        send_func=lambda phone, text: sent.append(phone) or "id",
+        frequency_filter="daily",
+    )
+    assert stats2["users_checked"] == 1
+    assert stats2["sent"] == 1
+    assert sent == ["+254700000001", "+254700000002"]
+
+
+def test_whatsapp_frequency_grace_allows_schedule_boundary(tmp_path):
+    db_path, uid = _make_db(tmp_path)
+    conn = get_db(db_path)
+    try:
+        _add_profile(conn, uid, frequency="hourly")
+        _add_job(conn, "https://ex.test/one", "Data Entry Clerk",
+                 first_delivered="2026-12-27T00:05:00Z", uid=uid)
+        conn.commit()
+    finally:
+        conn.close()
+    sent = []
+    t1 = datetime(2026, 12, 27, 1, 0, 5, tzinfo=timezone.utc)
+    first = wn.run_notifications(
+        db_path, now=t1, send_func=lambda p, t: sent.append("one") or "id1"
+    )
+    assert first["sent"] == 1
+    conn = get_db(db_path)
+    try:
+        _add_job(conn, "https://ex.test/two", "Data Entry Clerk",
+                 first_delivered="2026-12-27T01:30:00Z", uid=uid)
+        conn.commit()
+    finally:
+        conn.close()
+    # Next hourly slot is 02:00:00, only 3595s after 01:00:05 — grace makes it due.
+    t2 = datetime(2026, 12, 27, 2, 0, 0, tzinfo=timezone.utc)
+    second = wn.run_notifications(
+        db_path, now=t2, send_func=lambda p, t: sent.append("two") or "id2"
+    )
+    assert second["sent"] == 1
+    assert sent == ["one", "two"]

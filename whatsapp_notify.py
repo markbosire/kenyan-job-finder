@@ -41,6 +41,9 @@ lgr = logging.getLogger()
 DEFAULT_WHATSAPP_API_URL = "http://127.0.0.1:3010/send"
 DEFAULT_PUBLIC_BASE_URL = "https://wueh.top"
 DEFAULT_SEND_TIMEOUT = 30
+# Allow a scheduled frequency cron (e.g. top of the hour) to still be "due"
+# when the previous send happened a few seconds/minutes after the boundary.
+FREQUENCY_GRACE_SECONDS = 120
 
 ALERT_FREQUENCY_SECONDS = {
     "on_post": 0,
@@ -266,9 +269,20 @@ def _candidate_jobs(conn, user_id, started_at):
 
 
 def run_notifications(db_path="./data/jobs.db", *, now=None, send_func=None,
-                      dry_run=False, user_id=None, limit=None, log=None):
-    """Send due WhatsApp alerts; returns stats plus ``messages`` on dry-run."""
+                      dry_run=False, user_id=None, limit=None, log=None,
+                      frequency_filter=None):
+    """Send due WhatsApp alerts; returns stats plus ``messages`` on dry-run.
+
+    ``frequency_filter`` limits processing to users whose profile
+    ``alert_frequency`` equals that value (used by the frequency-specific cron
+    entries). Without a filter all users are evaluated against their own
+    profile frequency, which is still the source of truth.
+    """
     log = log or lgr
+    if frequency_filter:
+        frequency_filter = str(frequency_filter).strip().lower()
+        if frequency_filter not in ALERT_FREQUENCY_VALUES:
+            raise ValueError(f"unknown alert frequency: {frequency_filter}")
     now_dt = _now_dt(now)
     now_iso = _iso(now_dt)
     send_func = send_func or (lambda phone, text: send_whatsapp_message(phone, text))
@@ -291,6 +305,11 @@ def run_notifications(db_path="./data/jobs.db", *, now=None, send_func=None,
             phone = str(user.get("whatsapp_phone") or "").strip()
             if not phone:
                 continue
+            freq = str(user.get("alert_frequency") or DEFAULT_ALERT_FREQUENCY).strip().lower()
+            if freq not in ALERT_FREQUENCY_VALUES:
+                freq = DEFAULT_ALERT_FREQUENCY
+            if frequency_filter and freq != frequency_filter:
+                continue
             stats["users_checked"] += 1
 
             started_at = user.get("alerts_started_at")
@@ -305,9 +324,6 @@ def run_notifications(db_path="./data/jobs.db", *, now=None, send_func=None,
                 log.info("User %s: initialized WhatsApp alert baseline at %s", uid, now_iso)
                 continue
 
-            freq = str(user.get("alert_frequency") or DEFAULT_ALERT_FREQUENCY).strip().lower()
-            if freq not in ALERT_FREQUENCY_VALUES:
-                freq = DEFAULT_ALERT_FREQUENCY
             interval = ALERT_FREQUENCY_SECONDS.get(freq, 0)
             last_row = conn.execute(
                 "SELECT MAX(sent_at) AS last_sent FROM whatsapp_notifications "
@@ -317,7 +333,7 @@ def run_notifications(db_path="./data/jobs.db", *, now=None, send_func=None,
             last_sent_dt = _parse_dt(last_row["last_sent"] if last_row else None)
             if interval > 0 and last_sent_dt is not None:
                 elapsed = (now_dt - last_sent_dt).total_seconds()
-                if elapsed < interval:
+                if elapsed + FREQUENCY_GRACE_SECONDS < interval:
                     stats["skipped_frequency"] += 1
                     log.info(
                         "User %s: frequency %s not due (elapsed %ds < %ds)",
@@ -399,6 +415,11 @@ def main():
     parser.add_argument("--user-id", type=int, default=None)
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--frequency", default=None,
+        choices=sorted(ALERT_FREQUENCY_VALUES),
+        help="Only process users whose profile alert_frequency matches",
+    )
     parser.add_argument("--test-to", default=None,
                         help="Send one test message to this number and exit")
     parser.add_argument("--test-text", default=(
@@ -427,6 +448,7 @@ def main():
         dry_run=args.dry_run,
         user_id=args.user_id,
         limit=args.limit,
+        frequency_filter=args.frequency,
         log=lgr,
     )
     print("WhatsApp alerts:", json.dumps(stats, sort_keys=True, ensure_ascii=False))

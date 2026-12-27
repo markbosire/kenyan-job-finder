@@ -70,7 +70,7 @@ Open http://127.0.0.1:9090 — you will be redirected to sign in/register.
 
 - **CI** (`.github/workflows/ci.yml`): on pushes/PRs to `master`, installs `requirements.txt` on Python 3.13 and runs `python -m pytest -q`.
 - **Deploy** (`.github/workflows/deploy.yml`): after a successful CI run on `master` (or manual `workflow_dispatch`), rsyncs the application over SSH to the OCI Always Free server and runs `deploy/remote_deploy.sh`.
-- `deploy/remote_deploy.sh` installs/updates the Python venv, refreshes dependencies from `requirements.txt`, installs/restarts the `deploy/wueh.service` systemd unit (`api.py --host 0.0.0.0 --port 80`), installs npm packages + the local Baileys WhatsApp sender (`deploy/wueh-whatsapp.service` on `127.0.0.1:3010`), installs `/etc/cron.d/wueh` from `deploy/wueh.cron` (**separate 30-minute job-rotation cron `job_cron.sh` and 5-minute WhatsApp alert cron `whatsapp_cron.sh`**), and verifies `http://127.0.0.1/api/health`.
+- `deploy/remote_deploy.sh` installs/updates the Python venv, refreshes dependencies from `requirements.txt`, installs/restarts the `deploy/wueh.service` systemd unit (`api.py --host 0.0.0.0 --port 80`), installs npm packages + the local Baileys WhatsApp sender (`deploy/wueh-whatsapp.service` on `127.0.0.1:3010`), installs `/etc/cron.d/wueh` from `deploy/wueh.cron` (**separate 30-minute job-rotation cron `job_cron.sh` plus frequency-specific WhatsApp alert cron entries matching the profile UI settings**), and verifies `http://127.0.0.1/api/health`.
 - Local secrets/state are never synced: `.env`, `data/jobs.db*`, `data/scanned_pages.db*`, `data/generated/`, logs and `output/` are excluded; the server keeps its own `.env` and database. `.env` must exist in the deploy directory before the first deploy.
 - Required GitHub repository secrets: `OCI_HOST`, `OCI_USER`, `OCI_SSH_KEY` (dedicated deploy private key); optional `OCI_PORT` (default 22). Optional repository variable: `DEPLOY_PATH` (default `/opt/wueh`).
 - Server prerequisites: Oracle Linux/Ubuntu user with passwordless sudo, `rsync`, Python 3.10+ and `python3 -m venv`; the deployed service needs outbound/inbound access for the web app when Cloudflare origin routing is added.
@@ -126,7 +126,16 @@ Full-source scheduled CLI: `python user_search.py [--db ./data/jobs.db] [--rotat
 - **Message format**: a text-readable job card with title, company, location, posted date, level, type, source, application method, matched role, short description snippet, and finally `View job details: https://wueh.top/job?url=...` (URL-encoded job detail page link at the end).
 - **WhatsApp server** (`whatsapp/server.js`): local-only Node/Baileys service adapted from `/home/spidey/projects/faceswap/wa-stickify`, using direct user JIDs (`<number>@s.whatsapp.net`) instead of groups. It exposes `GET http://127.0.0.1:3010/health`, `GET /qr` (pairing ASCII when disconnected), and `POST /send` (`{"to": "+254...", "text": "..."}`; optional `Authorization: Bearer $WHATSAPP_SEND_TOKEN`). Auth persists in `data/whatsapp_auth/wueh-notify` (git/deploy-excluded).
 - **Pairing a sender in production**: after deploy start/watch the service logs with `sudo journalctl -u wueh-whatsapp -f` (or `curl -s http://127.0.0.1:3010/qr`), scan the QR in WhatsApp → **Linked devices** (the service refreshes the QR every ~30s when unpaired), then confirm `curl -s http://127.0.0.1:3010/health` reports `"connected": true`. Test a send with `cd /opt/wueh && .venv/bin/python whatsapp_notify.py --test-to +254793521690 --test-text "Wueh! WhatsApp alerts connected."` and preview eligible jobs with `--dry-run`.
-- **Cron**: `/etc/cron.d/wueh` has two independent schedules: `*/30 * * * *` runs `job_cron.sh` (full-source `user_search.py --rotation --batch-size 8`; job/feed updates only) and `*/5 * * * *` runs `whatsapp_cron.sh` (calls `whatsapp_notify.py` using a separate lock). WhatsApp alerts are driven solely by each user's profile settings — phone, alert frequency (`on_post`, hourly, every 2 hours, every 6 hours, twice daily, daily), alert levels, activation baseline, and applied/ignored/sent exclusions. `user_search.sh` and local `cron.sh` also contain no WhatsApp sending.
+- **Cron**: `/etc/cron.d/wueh` keeps job updates and alerts separate:
+  - `*/30 * * * *` → `job_cron.sh` (full-source `user_search.py --rotation --batch-size 8`; job/feed updates only; never sends WhatsApp).
+  - WhatsApp alert cron entries mirror the UI frequency setting and call `whatsapp_cron.sh <frequency>` → `whatsapp_notify.py --frequency <frequency>` (only users whose profile has that frequency are processed):
+    - `on_post` — `25,55 * * * *` (matches the 30-minute job-search cadence, offset so feeds are updated first)
+    - `hourly` — `0 * * * *`
+    - `every_2h` — `5 */2 * * *`
+    - `every_6h` — `10 */6 * * *`
+    - `twice_daily` — `15 5,17 * * *` (08:15 & 20:15 EAT)
+    - `daily` — `20 5 * * *` (08:20 EAT)
+  - `whatsapp_notify.py` still enforces phone, alert levels, activation baseline, applied/ignored/sent exclusions and the frequency interval (with a 120s grace for schedule boundaries). `user_search.sh` and local `cron.sh` contain no WhatsApp sending.
 
 ## Job pages & AI application kit
 
