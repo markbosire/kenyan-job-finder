@@ -143,6 +143,7 @@ def test_sources_page_and_api(db_path, app):
     assert payload["summary"]["earliest"] == "2026-12-01"
     assert payload["summary"]["latest"] == "2026-12-10"
     assert payload["summary"]["run_at"] == "2026-12-25T08:00:00"
+    assert payload["summary"]["run_at_eat"] == "2026-12-25 11:00:00 EAT"
     assert payload["sources"][0]["name"] == "GoogleJobs"
     assert payload["sources"][0]["count"] == 2
     assert payload["sources"][0]["applied"] == 1
@@ -156,6 +157,8 @@ def test_sources_page_and_api(db_path, app):
     assert "GoogleJobs" in html
     assert "Fuzu" in html
     assert "Current run" in html
+    assert "2026-12-25 11:00:00 EAT" in html
+    assert "2026-12-25 08:00:00" not in html
     assert "/?source=Fuzu" in html
 
 

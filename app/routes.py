@@ -3,6 +3,7 @@
 import base64
 import json
 import os
+from datetime import datetime, timedelta, timezone
 
 from flask import (
     Blueprint,
@@ -37,6 +38,27 @@ from .saved_searches import (
 )
 
 bp = Blueprint("main", __name__)
+
+EAT = timezone(timedelta(hours=3), "EAT")
+
+
+def _format_eat_timestamp(value):
+    """Render a stored UTC timestamp in Nairobi/EAT (UTC+3)."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    raw = text[:-1] + "+00:00" if text.endswith("Z") else text
+    try:
+        dt = datetime.fromisoformat(raw)
+    except (TypeError, ValueError):
+        try:
+            dt = datetime.strptime(text, "%Y-%m-%d %H:%M:%S")
+        except (TypeError, ValueError):
+            return text
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(EAT).strftime("%Y-%m-%d %H:%M:%S EAT")
+
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_GENERATED_DIR = os.path.join(REPO_ROOT, "data", "generated")
@@ -187,6 +209,7 @@ def _sources_payload(db_path, user_id):
             "earliest": totals["earliest"] or "",
             "latest": totals["latest"] or "",
             "run_at": totals["run_at"] or "",
+            "run_at_eat": _format_eat_timestamp(totals["run_at"]),
         },
         "sources": sources,
     }

@@ -157,7 +157,7 @@
       <small>Kenya market</small>
       <h1>Job sources</h1>
       <p>Where the roles in the current run were found, with totals for this account.</p>
-      <div class="run-line"><span class="dot"></span>Current run{% if s.get('run_at') %} · {{ s.get('run_at')|replace('T', ' ') }}{% endif %}</div>
+      <div class="run-line"><span class="dot"></span>Current run{% if s.get('run_at_eat') %} · {{ s.get('run_at_eat') }}{% elif s.get('run_at') %} · {{ s.get('run_at')|replace('T', ' ') }}{% endif %}</div>
     </div>
   </div>
 
