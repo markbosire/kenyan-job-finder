@@ -108,6 +108,7 @@ CREATE TABLE IF NOT EXISTS user_profiles (
     whatsapp_phone TEXT,
     alert_frequency TEXT NOT NULL DEFAULT 'on_post',
     alert_levels TEXT NOT NULL DEFAULT '["Entry level","Internship"]',
+    alert_job_types TEXT NOT NULL DEFAULT '["International Relations","Research & Policy","Programme Management","Monitoring & Evaluation","ESG & Sustainability","Climate & Environment","Governance & Compliance","Development & Trade"]',
     alerts_started_at TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
@@ -366,6 +367,10 @@ def init_db_conn(conn):
         (
             "alert_levels",
             "TEXT NOT NULL DEFAULT '[\"Entry level\",\"Internship\"]'",
+        ),
+        (
+            "alert_job_types",
+            "TEXT NOT NULL DEFAULT '[\"International Relations\",\"Research & Policy\",\"Programme Management\",\"Monitoring & Evaluation\",\"ESG & Sustainability\",\"Climate & Environment\",\"Governance & Compliance\",\"Development & Trade\"]'",
         ),
         ("alerts_started_at", "TEXT"),
     ):

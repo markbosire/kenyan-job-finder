@@ -322,7 +322,7 @@
       <div class="frame">
         <div class="frame-head"><svg class="ic" aria-hidden="true"><use href="#i-bell"/></svg>WhatsApp job alerts</div>
         <div class="section-body">
-          <p class="section-hint">Get new matching jobs sent to your WhatsApp. Leave the number blank to turn alerts off. By default alerts fire when a job is posted for <strong>Entry level</strong> and <strong>Internship</strong> roles.</p>
+          <p class="section-hint">Get new matching jobs sent to your WhatsApp. Leave the number blank to turn alerts off. By default alerts fire when a job is posted for <strong>Entry level</strong> and <strong>Internship</strong> roles in IR, policy, research and sustainability job types.</p>
           <div class="form-grid">
             <div class="form-field">
               <label for="whatsapp-phone"><svg class="ic" aria-hidden="true"><use href="#i-phone"/></svg>WhatsApp number <span class="optional">(optional)</span></label>
@@ -341,6 +341,10 @@
               <label id="alert-levels-label"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg>Job levels to alert me about</label>
               <div class="levels" id="alert-levels-list" role="group" aria-labelledby="alert-levels-label"></div>
             </div>
+            <div class="form-field full">
+              <label id="alert-job-types-label"><svg class="ic" aria-hidden="true"><use href="#i-layers"/></svg>Job types to alert me about</label>
+              <div class="levels" id="alert-job-types-list" role="group" aria-labelledby="alert-job-types-label"></div>
+            </div>
           </div>
         </div>
       </div>
@@ -356,6 +360,8 @@
 
 <script type="application/json" id="profile-data">{{ p|tojson }}</script>
 <script type="application/json" id="levels-data">{{ level_list|tojson }}</script>
+<script type="application/json" id="job-types-data">{{ (job_types if job_types is defined and job_types else [])|tojson }}</script>
+<script type="application/json" id="default-alert-job-types-data">{{ (default_alert_job_types if default_alert_job_types is defined and default_alert_job_types else [])|tojson }}</script>
 <script>
 (function(){
   const profileDataEl = document.getElementById('profile-data');
@@ -365,6 +371,12 @@
   try { profile = JSON.parse(profileDataEl.textContent || '{}') || {}; } catch (_) { profile = {}; }
   try { levels = JSON.parse(levelsDataEl.textContent || '[]') || []; } catch (_) { levels = []; }
   if (!Array.isArray(levels)) levels = [];
+  let jobTypes = [];
+  try { jobTypes = JSON.parse(document.getElementById('job-types-data').textContent || '[]') || []; } catch (_) { jobTypes = []; }
+  if (!Array.isArray(jobTypes)) jobTypes = [];
+  let defaultAlertJobTypes = [];
+  try { defaultAlertJobTypes = JSON.parse(document.getElementById('default-alert-job-types-data').textContent || '[]') || []; } catch (_) { defaultAlertJobTypes = []; }
+  if (!Array.isArray(defaultAlertJobTypes)) defaultAlertJobTypes = [];
 
   const form = document.getElementById('profile-form');
   const alertBox = document.getElementById('profile-alert');
@@ -377,6 +389,7 @@
   const addExpBtn = document.getElementById('add-exp-btn');
   const levelsList = document.getElementById('levels-list');
   const alertLevelsList = document.getElementById('alert-levels-list');
+  const alertJobTypesList = document.getElementById('alert-job-types-list');
   const whatsappPhoneInput = document.getElementById('whatsapp-phone');
   const alertFrequencySelect = document.getElementById('alert-frequency');
   const fullNameInput = document.getElementById('full-name');
@@ -649,6 +662,30 @@
   }
   renderAlertLevels();
 
+  function renderAlertJobTypes(){
+    alertJobTypesList.textContent = '';
+    const selected = Array.isArray(profile.alert_job_types) && profile.alert_job_types.length
+      ? profile.alert_job_types
+      : defaultAlertJobTypes;
+    jobTypes.forEach(function(jobType){
+      const value = String(jobType);
+      const option = document.createElement('label');
+      option.className = 'level-option';
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.name = 'alert_job_types';
+      checkbox.value = value;
+      checkbox.checked = selected.indexOf(value) !== -1;
+      const pill = document.createElement('span');
+      pill.className = 'level-pill';
+      pill.textContent = value;
+      option.appendChild(checkbox);
+      option.appendChild(pill);
+      alertJobTypesList.appendChild(option);
+    });
+  }
+  renderAlertJobTypes();
+
   // ---------- Experience ----------
   function renumberExperiences(){
     const cards = expList.querySelectorAll('.exp-card');
@@ -821,6 +858,12 @@
     });
   }
 
+  function collectAlertJobTypes(){
+    return Array.prototype.slice.call(alertJobTypesList.querySelectorAll('input[type="checkbox"]:checked')).map(function(cb){
+      return cb.value;
+    });
+  }
+
   function collectPayload(){
     return {
       full_name: fullNameInput.value.trim(),
@@ -834,7 +877,8 @@
       skills: skillsTags.getValues(),
       whatsapp_phone: whatsappPhoneInput.value.trim(),
       alert_frequency: alertFrequencySelect ? alertFrequencySelect.value : 'on_post',
-      alert_levels: collectAlertLevels()
+      alert_levels: collectAlertLevels(),
+      alert_job_types: collectAlertJobTypes()
     };
   }
 

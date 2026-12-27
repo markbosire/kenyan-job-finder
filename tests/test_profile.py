@@ -232,10 +232,19 @@ def test_profile_notification_settings_defaults_and_validation(client):
     assert prof["whatsapp_phone"] == ""
     assert prof["alert_frequency"] == "on_post"
     assert prof["alert_levels"] == ["Entry level", "Internship"]
+    assert prof["alert_job_types"] == [
+        "International Relations", "Research & Policy", "Programme Management",
+        "Monitoring & Evaluation", "ESG & Sustainability", "Climate & Environment",
+        "Governance & Compliance", "Development & Trade",
+    ]
     assert prof["alerts_started_at"] is None
     options = client.get("/api/profile").get_json()["options"]
     assert any(item["value"] == "on_post" and item["label"] == "When a job is posted"
                for item in options["alert_frequencies"])
+    assert "Backend" in options["alert_job_types"]
+    assert "Research & Policy" in options["default_alert_job_types"]
+    assert "International Relations" in options["default_alert_job_types"]
+    assert "ESG & Sustainability" in options["default_alert_job_types"]
 
     page = client.get("/profile").get_data(as_text=True)
     assert "WhatsApp job alerts" in page
@@ -248,12 +257,16 @@ def test_profile_notification_settings_defaults_and_validation(client):
     assert "Twice a day" in page
     assert "Daily" in page
     assert 'id="alert-levels-list"' in page
+    assert 'id="alert-job-types-list"' in page
+    assert "Job types to alert me about" in page
 
     payload = {
         **COMPLETE_PROFILE,
         "whatsapp_phone": "0793 521 690",
         "alert_frequency": "every_6h",
         "alert_levels": ["Internship", "Entry level"],
+        "alert_job_types": ["International Relations", "Research & Policy",
+                            "ESG & Sustainability", "Climate & Environment"],
     }
     saved = client.put("/api/profile", json=payload)
     assert saved.status_code == 200, saved.get_data(as_text=True)
@@ -261,6 +274,10 @@ def test_profile_notification_settings_defaults_and_validation(client):
     assert body["whatsapp_phone"] == "+254793521690"
     assert body["alert_frequency"] == "every_6h"
     assert body["alert_levels"] == ["Internship", "Entry level"]
+    assert body["alert_job_types"] == [
+        "International Relations", "Research & Policy",
+        "ESG & Sustainability", "Climate & Environment",
+    ]
     assert body["alerts_started_at"]
 
     # Old clients that omit notification fields must not wipe saved settings.
@@ -272,7 +289,12 @@ def test_profile_notification_settings_defaults_and_validation(client):
     assert body["whatsapp_phone"] == "+254793521690"
     assert body["alert_frequency"] == "every_6h"
     assert body["alert_levels"] == ["Internship", "Entry level"]
+    assert body["alert_job_types"] == [
+        "International Relations", "Research & Policy",
+        "ESG & Sustainability", "Climate & Environment",
+    ]
 
     assert client.put("/api/profile", json={**COMPLETE_PROFILE, "whatsapp_phone": "not-a-phone"}).status_code == 400
     assert client.put("/api/profile", json={**COMPLETE_PROFILE, "alert_frequency": "monthly"}).status_code == 400
     assert client.put("/api/profile", json={**COMPLETE_PROFILE, "alert_levels": ["Wizard"]}).status_code == 400
+    assert client.put("/api/profile", json={**COMPLETE_PROFILE, "alert_job_types": ["Wizard"]}).status_code == 400

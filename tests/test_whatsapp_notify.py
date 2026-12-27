@@ -30,17 +30,33 @@ def _make_db(tmp_path):
     return db_path, uid
 
 
+TEST_ALERT_JOB_TYPES = [
+    "Administrative & Office Support",
+    "Records & Information Management",
+    "International Relations",
+    "Research & Policy",
+    "Programme Management",
+    "Monitoring & Evaluation",
+    "ESG & Sustainability",
+    "Climate & Environment",
+    "Governance & Compliance",
+    "Development & Trade",
+]
+
+
 def _add_profile(conn, uid, *, phone="+254793521690", frequency="on_post",
                  levels=None, started="2026-12-27T00:00:00Z",
-                 desired=None):
+                 desired=None, job_types=None):
     levels = ["Entry level", "Internship"] if levels is None else levels
     desired = ["Administrative Assistant", "Office Assistant", "Intern"] if desired is None else desired
+    if job_types is None:
+        job_types = TEST_ALERT_JOB_TYPES
     conn.execute(
         """
         INSERT INTO user_profiles
             (user_id, full_name, desired_jobs, job_levels, whatsapp_phone,
-             alert_frequency, alert_levels, alerts_started_at)
-        VALUES (?, 'Grace Mumbua Mutua', ?, ?, ?, ?, ?, ?)
+             alert_frequency, alert_levels, alert_job_types, alerts_started_at)
+        VALUES (?, 'Grace Mumbua Mutua', ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             uid,
@@ -49,6 +65,7 @@ def _add_profile(conn, uid, *, phone="+254793521690", frequency="on_post",
             phone,
             frequency,
             json.dumps(levels),
+            json.dumps(job_types),
             started,
         ),
     )
@@ -363,3 +380,60 @@ def test_whatsapp_frequency_grace_allows_schedule_boundary(tmp_path):
     )
     assert second["sent"] == 1
     assert sent == ["one", "two"]
+
+
+def test_whatsapp_notifies_only_selected_job_types(tmp_path):
+    db_path, uid = _make_db(tmp_path)
+    conn = get_db(db_path)
+    try:
+        _add_profile(
+            conn, uid,
+            levels=["Entry level", "Internship", "Mid level"],
+            job_types=["Research & Policy", "International Relations",
+                       "ESG & Sustainability", "Climate & Environment"],
+            desired=["Policy Research Assistant", "Programme Officer", "ESG Analyst",
+                     "Administrative Assistant", "Research Assistant"],
+        )
+        _add_job(conn, "https://ex.test/policy", "Policy Research Assistant",
+                 description="Policy research and analysis role.",
+                 first_delivered="2026-12-27T00:10:00Z", uid=uid)
+        _add_job(conn, "https://ex.test/programme", "Programme Officer",
+                 description="Coordinate programme activities.",
+                 first_delivered="2026-12-27T00:11:00Z", uid=uid)
+        _add_job(conn, "https://ex.test/esg", "ESG Analyst",
+                 description="Sustainability reporting and ESG analysis.",
+                 first_delivered="2026-12-27T00:12:00Z", uid=uid)
+        _add_job(conn, "https://ex.test/admin", "Administrative Assistant",
+                 description="Provide administrative support and manage files.",
+                 first_delivered="2026-12-27T00:13:00Z", uid=uid)
+        conn.commit()
+    finally:
+        conn.close()
+
+    sent = []
+    now = datetime(2026, 12, 27, 1, 0, tzinfo=timezone.utc)
+    stats = wn.run_notifications(
+        db_path, now=now,
+        send_func=lambda phone, text: sent.append(text) or "id",
+    )
+    assert stats["sent"] == 2
+    titles = [text.splitlines()[2].strip("*") for text in sent]
+    assert titles == ["ESG Analyst", "Policy Research Assistant"]
+
+    # Empty job-type selection suppresses alerts for that user.
+    conn = get_db(db_path)
+    try:
+        conn.execute(
+            "UPDATE user_profiles SET alert_job_types='[]' WHERE user_id=?", (uid,)
+        )
+        _add_job(conn, "https://ex.test/other", "Research Assistant",
+                 first_delivered="2026-12-27T00:14:00Z", uid=uid)
+        conn.commit()
+    finally:
+        conn.close()
+    suppressed = wn.run_notifications(
+        db_path, now=datetime(2026, 12, 27, 1, 5, tzinfo=timezone.utc),
+        send_func=lambda phone, text: sent.append(text) or "id",
+    )
+    assert suppressed["sent"] == 0
+    assert len(sent) == 2

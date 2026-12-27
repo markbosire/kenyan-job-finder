@@ -55,6 +55,42 @@ ALERT_FREQUENCY_OPTIONS = [
 ALERT_FREQUENCY_VALUES = {value for value, _label in ALERT_FREQUENCY_OPTIONS}
 DEFAULT_ALERT_FREQUENCY = "on_post"
 DEFAULT_ALERT_LEVELS = ["Entry level", "Internship"]
+DEFAULT_ALERT_JOB_TYPES = [
+    "International Relations",
+    "Research & Policy",
+    "Programme Management",
+    "Monitoring & Evaluation",
+    "ESG & Sustainability",
+    "Climate & Environment",
+    "Governance & Compliance",
+    "Development & Trade",
+]
+
+
+def _alert_job_type_allowed():
+    """All job-type values known to the classifier (policy + tech taxonomies)."""
+    from .classification import JOB_TYPE_OPTIONS, POLICY_JOB_TYPE_OPTIONS
+    values = list(POLICY_JOB_TYPE_OPTIONS)
+    for value in JOB_TYPE_OPTIONS:
+        if value not in values:
+            values.append(value)
+    return {value.lower(): value for value in values}
+
+
+def job_type_options_for_profile(profile):
+    """Job-type options matching the taxonomy used for this profile."""
+    from .classification import (
+        JOB_TYPE_OPTIONS,
+        POLICY_JOB_TYPE_OPTIONS,
+        profile_job_type_taxonomy,
+    )
+    taxonomy = profile_job_type_taxonomy(profile or {})
+    options = list(POLICY_JOB_TYPE_OPTIONS if taxonomy == "policy" else JOB_TYPE_OPTIONS)
+    # Keep saved values visible even if the profile taxonomy changed.
+    for value in (profile or {}).get("alert_job_types") or []:
+        if value and value not in options:
+            options.append(value)
+    return options
 
 
 def normalize_whatsapp_phone(value):
@@ -213,6 +249,14 @@ def validate_profile_payload(data):
         60,
         canonical=_LEVEL_BY_LOWER,
     )
+    allowed_job_types = _alert_job_type_allowed()
+    alert_job_types = _clean_string_list(
+        data.get("alert_job_types", DEFAULT_ALERT_JOB_TYPES),
+        "alert_job_types",
+        len(allowed_job_types),
+        80,
+        canonical=allowed_job_types,
+    )
     clean = {
         "full_name": _clean_scalar(data.get("full_name"), "Full name", 150),
         "headline": _clean_scalar(data.get("headline"), "Headline", 200),
@@ -231,6 +275,7 @@ def validate_profile_payload(data):
         "whatsapp_phone": normalize_whatsapp_phone(data.get("whatsapp_phone")),
         "alert_frequency": alert_frequency,
         "alert_levels": alert_levels,
+        "alert_job_types": alert_job_types,
     }
     return clean
 
@@ -266,7 +311,7 @@ def _profile_from_conn(conn, user_id, default_name="", default_email=""):
     row = conn.execute(
         "SELECT full_name, headline, location, phone, summary, desired_jobs, "
         "job_levels, whatsapp_phone, alert_frequency, alert_levels, "
-        "alerts_started_at, updated_at, created_at "
+        "alert_job_types, alerts_started_at, updated_at, created_at "
         "FROM user_profiles WHERE user_id = ?",
         (user_id,),
     ).fetchone()
@@ -295,6 +340,7 @@ def _profile_from_conn(conn, user_id, default_name="", default_email=""):
             "whatsapp_phone": "",
             "alert_frequency": DEFAULT_ALERT_FREQUENCY,
             "alert_levels": list(DEFAULT_ALERT_LEVELS),
+            "alert_job_types": list(DEFAULT_ALERT_JOB_TYPES),
             "alerts_started_at": None,
             "updated_at": None,
             "created_at": None,
@@ -314,6 +360,11 @@ def _profile_from_conn(conn, user_id, default_name="", default_email=""):
                 _load_json_list(row["alert_levels"])
                 if row["alert_levels"] not in (None, "")
                 else list(DEFAULT_ALERT_LEVELS)
+            ),
+            "alert_job_types": (
+                _load_json_list(row["alert_job_types"])
+                if row["alert_job_types"] not in (None, "")
+                else list(DEFAULT_ALERT_JOB_TYPES)
             ),
             "alerts_started_at": row["alerts_started_at"],
             "experiences": [
@@ -365,7 +416,8 @@ def save_profile(db_path, user_id, payload):
         conn.execute("BEGIN IMMEDIATE")
         existing = conn.execute(
             "SELECT whatsapp_phone, alert_frequency, alert_levels, "
-            "alerts_started_at FROM user_profiles WHERE user_id = ?",
+            "alert_job_types, alerts_started_at "
+            "FROM user_profiles WHERE user_id = ?",
             (user_id,),
         ).fetchone()
         validation_payload = dict(payload)
@@ -378,6 +430,12 @@ def save_profile(db_path, user_id, payload):
                     _load_json_list(existing["alert_levels"])
                     if existing["alert_levels"] not in (None, "")
                     else list(DEFAULT_ALERT_LEVELS),
+                ),
+                (
+                    "alert_job_types",
+                    _load_json_list(existing["alert_job_types"])
+                    if existing["alert_job_types"] not in (None, "")
+                    else list(DEFAULT_ALERT_JOB_TYPES),
                 ),
             ):
                 if key not in validation_payload:
@@ -397,8 +455,9 @@ def save_profile(db_path, user_id, payload):
             INSERT INTO user_profiles
                 (user_id, full_name, headline, location, phone, summary,
                  desired_jobs, job_levels, whatsapp_phone, alert_frequency,
-                 alert_levels, alerts_started_at, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 alert_levels, alert_job_types, alerts_started_at,
+                 created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id) DO UPDATE SET
                 full_name = excluded.full_name,
                 headline = excluded.headline,
@@ -410,6 +469,7 @@ def save_profile(db_path, user_id, payload):
                 whatsapp_phone = excluded.whatsapp_phone,
                 alert_frequency = excluded.alert_frequency,
                 alert_levels = excluded.alert_levels,
+                alert_job_types = excluded.alert_job_types,
                 alerts_started_at = excluded.alerts_started_at,
                 updated_at = excluded.updated_at
             """,
@@ -425,6 +485,7 @@ def save_profile(db_path, user_id, payload):
                 clean["whatsapp_phone"] or None,
                 clean["alert_frequency"],
                 json.dumps(clean["alert_levels"]),
+                json.dumps(clean["alert_job_types"]),
                 started_at,
                 now,
                 now,
@@ -510,6 +571,8 @@ def profile_page():
         profile=profile,
         levels=JOB_LEVEL_OPTIONS,
         alert_frequencies=ALERT_FREQUENCY_OPTIONS,
+        job_types=job_type_options_for_profile(profile),
+        default_alert_job_types=DEFAULT_ALERT_JOB_TYPES,
         missing=profile["missing"],
     )
 
@@ -532,6 +595,8 @@ def api_profile():
                     {"value": value, "label": label}
                     for value, label in ALERT_FREQUENCY_OPTIONS
                 ],
+                "alert_job_types": job_type_options_for_profile(profile),
+                "default_alert_job_types": list(DEFAULT_ALERT_JOB_TYPES),
             },
         })
 

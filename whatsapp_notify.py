@@ -33,6 +33,7 @@ from app.job_visibility import visible_jobs_sql
 from app.profile import (
     ALERT_FREQUENCY_VALUES,
     DEFAULT_ALERT_FREQUENCY,
+    DEFAULT_ALERT_JOB_TYPES,
     DEFAULT_ALERT_LEVELS,
 )
 
@@ -227,7 +228,7 @@ def _load_users(conn, user_id=None):
                up.full_name, up.headline, up.location, up.summary, up.phone,
                up.desired_jobs, up.job_levels,
                up.whatsapp_phone, up.alert_frequency, up.alert_levels,
-               up.alerts_started_at
+               up.alert_job_types, up.alerts_started_at
         FROM users u
         JOIN user_profiles up ON up.user_id = u.id
         WHERE TRIM(COALESCE(up.whatsapp_phone, '')) != ''
@@ -348,6 +349,13 @@ def run_notifications(db_path="./data/jobs.db", *, now=None, send_func=None,
                 log.info("User %s: no alert levels selected; skipping", uid)
                 continue
             alert_set = {level.strip().lower() for level in alert_levels}
+            alert_job_types = _load_json_list(
+                user.get("alert_job_types"), default=DEFAULT_ALERT_JOB_TYPES
+            )
+            if not alert_job_types:
+                log.info("User %s: no alert job types selected; skipping", uid)
+                continue
+            alert_type_set = {t.strip().lower() for t in alert_job_types}
             profile = {
                 "desired_jobs": _load_json_list(user.get("desired_jobs")),
                 "job_levels": _load_json_list(user.get("job_levels")),
@@ -360,6 +368,8 @@ def run_notifications(db_path="./data/jobs.db", *, now=None, send_func=None,
                     continue
                 job_level, job_type = classify_job_for_profile(job, profile)
                 if str(job_level or "").strip().lower() not in alert_set:
+                    continue
+                if str(job_type or "").strip().lower() not in alert_type_set:
                     continue
                 if limit is not None and stats["sent"] + stats["failed"] >= int(limit):
                     break
