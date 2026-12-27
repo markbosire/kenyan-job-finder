@@ -12,6 +12,7 @@
   *{box-sizing:border-box;margin:0;padding:0;}
   body{background:var(--paper);color:var(--ink);font-family:'Inter',sans-serif;padding:0 0 100px;}
   .page{max-width:1240px;margin:0 auto;padding:32px 24px 0;}
+  #results-frame{scroll-margin-top:70px;}
   .frame{border:1px solid var(--line);margin-bottom:-1px;background:#fff;}
   .frame-head{display:flex;justify-content:center;align-items:center;gap:8px;border-bottom:1px solid var(--line);padding:12px 16px;text-align:center;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--ink-soft);}
   .ic{width:14px;height:14px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;vertical-align:-2px;}
@@ -62,6 +63,11 @@
   .tab.active .n{background:var(--green);color:#fff;}
   .tab.active[data-tab="ignored"]{background:#E6EAE7;color:var(--ink);}
   .tab.active[data-tab="ignored"] .n{background:var(--slate);color:#fff;}
+
+  .mobile-filter-bar{display:none;}
+  .filters-backdrop{display:none;}
+  .filters-close,.filters-drawer-footer{display:none;}
+  .filters-heading{display:inline-flex;align-items:center;gap:8px;}
 
   .filters{display:grid;grid-template-columns:repeat(4,1fr);}
   .field{padding:22px 24px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);min-width:0;}
@@ -140,6 +146,17 @@
   .empty .big{font-size:18px;font-weight:500;color:var(--ink);margin-bottom:8px;}
   .empty p{font-family:'PT Mono',monospace;font-size:11px;line-height:1.7;}
 
+  .pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:18px 44px 24px;border-top:1px solid var(--line);}
+  .pagination[hidden]{display:none;}
+  .page-info{font-family:'PT Mono',monospace;font-size:11.5px;color:var(--ink-soft);letter-spacing:0.02em;}
+  .page-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+  .page-btn{display:inline-flex;align-items:center;justify-content:center;min-width:32px;height:32px;padding:0 10px;border:1px solid var(--line-strong);border-radius:5px;background:#fff;color:var(--ink);font-family:'PT Mono',monospace;font-size:11.5px;cursor:pointer;}
+  .page-btn:hover:not(:disabled){background:var(--green-soft);border-color:var(--green);color:var(--green);}
+  .page-btn:focus-visible{outline:2px solid var(--green);outline-offset:2px;}
+  .page-btn:disabled{opacity:0.35;cursor:default;}
+  .page-btn.active{background:var(--green);border-color:var(--green);color:#fff;}
+  .page-ellipsis{padding:0 2px;font-family:'PT Mono',monospace;font-size:11.5px;color:var(--ink-soft);}
+
   @media(max-width:900px){
     .filters{grid-template-columns:repeat(2,1fr);}
     .field:nth-child(4n){border-right:1px solid var(--line);}
@@ -151,6 +168,26 @@
   @media(max-width:700px){
     body{padding:0 0 84px;}
     .frame-head{padding:11px 14px;}
+    .mobile-filter-bar{display:block;background:#fff;border:1px solid var(--line);margin-bottom:-1px;}
+    .mobile-filter-btn{width:100%;min-height:48px;border:none;background:#fff;display:flex;align-items:center;justify-content:space-between;padding:0 16px;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--ink);cursor:pointer;}
+    .mobile-filter-btn:hover{background:#F4F6F8;}
+    .mobile-filter-btn:focus-visible{outline:2px solid var(--green);outline-offset:-2px;}
+    .mobile-filter-btn-label{display:inline-flex;align-items:center;gap:8px;}
+    .mobile-filter-badge{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:20px;padding:0 6px;border-radius:10px;background:var(--green);color:#fff;font-size:10.5px;}
+    .mobile-filter-badge[hidden]{display:none;}
+    .filters-backdrop{position:fixed;inset:0;z-index:99;background:rgba(18,24,31,0.46);}
+    .filters-backdrop.open{display:block;}
+    body.filters-open{overflow:hidden;}
+    .filters-panel{position:fixed;top:0;right:0;bottom:0;left:auto;z-index:100;width:min(88vw,360px);margin:0;border:1px solid var(--line);border-right:none;background:#fff;overflow-y:auto;transform:translateX(102%);visibility:hidden;transition:transform 0.24s ease,visibility 0.24s ease;box-shadow:-14px 0 36px rgba(18,24,31,0.18);}
+    .filters-panel.open{transform:translateX(0);visibility:visible;}
+    .filters-panel .frame-head{position:sticky;top:0;z-index:2;background:#fff;justify-content:space-between;text-align:left;padding:12px 16px;}
+    .filters-close{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--ink-soft);font-family:'IBM Plex Sans',sans-serif;font-size:20px;line-height:1;cursor:pointer;}
+    .filters-close:hover{background:#F4F6F8;color:var(--ink);}
+    .filters-close:focus-visible{outline:2px solid var(--green);outline-offset:2px;}
+    .filters-drawer-footer{display:block;position:sticky;bottom:0;z-index:2;background:#fff;border-top:1px solid var(--line);padding:12px 14px;}
+    .filters-apply-btn{width:100%;min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--green);border-radius:5px;background:var(--green);color:#fff;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.04em;cursor:pointer;}
+    .filters-apply-btn:hover{background:#116A32;}
+    .filters-apply-btn:focus-visible{outline:2px solid var(--green);outline-offset:2px;}
     .tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));}
     .tabs .tab{padding:14px 4px;font-size:10px;gap:4px;white-space:nowrap;min-width:0;}
     .tabs .tab:nth-child(2n){border-right:none;}
@@ -173,8 +210,11 @@
     .status-group{display:flex;flex-wrap:nowrap;}
     .status-group>*{flex:1;}
     .detail-link,.open-link,.toggle-btn{min-height:42px;}
+    .pagination{flex-direction:column;align-items:stretch;gap:10px;padding:14px 18px 18px;}
+    .page-info{text-align:center;}
+    .page-controls{justify-content:center;}
   }
-  @media(max-width:700px){.page{padding:24px 14px 0;}}
+  @media(max-width:700px){.page{padding:24px 14px 0;}#results-frame{scroll-margin-top:104px;}}
 </style>
 </head>
 <body>
@@ -233,8 +273,19 @@
     </div>
   </div>
 
-  <div class="frame">
-    <div class="frame-head"><svg class="ic" aria-hidden="true"><use href="#i-filter"/></svg>Refine results</div>
+  <div class="mobile-filter-bar">
+    <button type="button" class="mobile-filter-btn" id="open-filters-btn" aria-controls="filters-panel" aria-expanded="false">
+      <span class="mobile-filter-btn-label"><svg class="ic" aria-hidden="true"><use href="#i-filter"/></svg>Filters</span>
+      <span class="mobile-filter-badge" id="mobile-filter-badge" hidden>0</span>
+    </button>
+  </div>
+  <div class="filters-backdrop" id="filters-backdrop"></div>
+
+  <div class="frame filters-panel" id="filters-panel">
+    <div class="frame-head">
+      <span class="filters-heading"><svg class="ic" aria-hidden="true"><use href="#i-filter"/></svg>Refine results</span>
+      <button type="button" class="filters-close" id="close-filters-btn" aria-label="Close filters">&times;</button>
+    </div>
     <div class="filters">
       <div class="field">
         <label for="search-input"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>Search</label>
@@ -290,11 +341,18 @@
       <div class="remembered-title"><svg class="ic" aria-hidden="true"><use href="#i-clock-arrow"/></svg>Remembered searches</div>
       <div class="remembered-list" id="remembered-list"></div>
     </div>
+    <div class="filters-drawer-footer">
+      <button type="button" class="filters-apply-btn" id="apply-filters-btn"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg>Show <span id="drawer-filter-count">0</span> jobs</button>
+    </div>
   </div>
 
-  <div class="frame">
+  <div class="frame" id="results-frame">
     <div class="frame-head"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg>Results</div>
     <div class="job-list" id="job-list"></div>
+    <div class="pagination" id="pagination" hidden>
+      <div class="page-info" id="page-info"></div>
+      <div class="page-controls" id="page-controls"></div>
+    </div>
   </div>
 
 </div>
@@ -314,6 +372,7 @@ const STORAGE_PREFIX = 'wueh.jobs.filters.';
 let JOBS = [];
 let savedSearches = [];
 let state = Object.assign({}, DEFAULT_STATE);
+let currentPage = 1;
 let currentUserKey = 'default';
 let rememberTimer = null;
 
@@ -330,6 +389,16 @@ const tabBar = document.getElementById('tab-bar');
 const jobList = document.getElementById('job-list');
 const rememberedWrap = document.getElementById('remembered-wrap');
 const rememberedList = document.getElementById('remembered-list');
+const paginationEl = document.getElementById('pagination');
+const pageInfoEl = document.getElementById('page-info');
+const pageControls = document.getElementById('page-controls');
+const filtersPanel = document.getElementById('filters-panel');
+const filtersBackdrop = document.getElementById('filters-backdrop');
+const openFiltersBtn = document.getElementById('open-filters-btn');
+const closeFiltersBtn = document.getElementById('close-filters-btn');
+const applyFiltersBtn = document.getElementById('apply-filters-btn');
+const mobileFilterBadge = document.getElementById('mobile-filter-badge');
+const drawerFilterCount = document.getElementById('drawer-filter-count');
 
 function esc(value){
   return String(value == null ? '' : value).replace(/[&<>"']/g, function(c){
@@ -412,6 +481,18 @@ function methodIcon(method){
 
 function stateHasFilterFields(){
   return !!(state.q.trim() || state.location.trim() || state.source !== 'all' || state.date || state.level || state.type || state.method);
+}
+
+function activeFilterCount(){
+  let count = 0;
+  if (state.q.trim()) count++;
+  if (state.source && state.source !== 'all') count++;
+  if (state.location.trim()) count++;
+  if (state.date) count++;
+  if (state.level) count++;
+  if (state.type) count++;
+  if (state.method) count++;
+  return count;
 }
 
 function readControls(){
@@ -601,6 +682,53 @@ function renderJobs(jobs){
   }).join('');
 }
 
+function paginationPages(current, total){
+  const pages = [];
+  for (let page = 1; page <= total; page++){
+    if (page === 1 || page === total || Math.abs(page - current) <= 1){
+      pages.push(page);
+    } else if (pages[pages.length - 1] !== '...'){
+      pages.push('...');
+    }
+  }
+  return pages;
+}
+
+function renderPagination(total, totalPages){
+  if (!total){
+    paginationEl.hidden = true;
+    pageInfoEl.textContent = '';
+    pageControls.innerHTML = '';
+    return;
+  }
+  paginationEl.hidden = false;
+  const start = (currentPage - 1) * PAGE_SIZE + 1;
+  const end = Math.min(total, currentPage * PAGE_SIZE);
+  pageInfoEl.textContent = 'Showing ' + start + '\u2013' + end + ' of ' + total + ' job' + (total === 1 ? '' : 's');
+  let html = '<button type="button" class="page-btn nav" data-page="' + (currentPage - 1) + '"' + (currentPage <= 1 ? ' disabled' : '') + '>Prev</button>';
+  paginationPages(currentPage, totalPages).forEach(function(page){
+    if (page === '...'){
+      html += '<span class="page-ellipsis" aria-hidden="true">\u2026</span>';
+    } else {
+      html += '<button type="button" class="page-btn' + (page === currentPage ? ' active' : '') + '" data-page="' + page + '"' + (page === currentPage ? ' aria-current="page"' : '') + '>' + page + '</button>';
+    }
+  });
+  html += '<button type="button" class="page-btn nav" data-page="' + (currentPage + 1) + '"' + (currentPage >= totalPages ? ' disabled' : '') + '>Next</button>';
+  pageControls.innerHTML = html;
+}
+
+function setFiltersDrawer(open){
+  filtersPanel.classList.toggle('open', open);
+  filtersBackdrop.classList.toggle('open', open);
+  openFiltersBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  document.body.classList.toggle('filters-open', open);
+  if (open){
+    closeFiltersBtn.focus();
+  } else if (filtersPanel.contains(document.activeElement)){
+    openFiltersBtn.focus();
+  }
+}
+
 function jobAgeDays(job){
   const raw = ((job && job.date_posted) || '').slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
@@ -658,13 +786,22 @@ function applyFilters(options){
   document.getElementById('count-applied').textContent = appC;
   document.getElementById('count-ignored').textContent = ignC;
   filterCount.textContent = filtered.length + ' shown';
-  clearBtn.disabled = !stateHasFilterFields();
+  const activeFilters = activeFilterCount();
+  clearBtn.disabled = activeFilters === 0;
+  mobileFilterBadge.hidden = activeFilters === 0;
+  mobileFilterBadge.textContent = activeFilters;
+  drawerFilterCount.textContent = filtered.length;
   tabBar.querySelectorAll('.tab').forEach(function(tab){
     const active = tab.dataset.tab === state.tab;
     tab.classList.toggle('active', active);
     tab.setAttribute('aria-selected', active ? 'true' : 'false');
   });
-  renderJobs(filtered);
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  if (options.keepPage) currentPage = Math.min(Math.max(1, currentPage), totalPages);
+  else currentPage = 1;
+  const pageStart = (currentPage - 1) * PAGE_SIZE;
+  renderJobs(filtered.slice(pageStart, pageStart + PAGE_SIZE));
+  renderPagination(filtered.length, totalPages);
   if (options.persist !== false) persistState();
   if (options.remember !== false) rememberCurrentQuery();
 }
@@ -686,6 +823,33 @@ tabBar.addEventListener('click', function(e){
   if (!tab) return;
   state.tab = tab.dataset.tab;
   applyFilters();
+});
+
+pageControls.addEventListener('click', function(e){
+  const btn = e.target.closest('button[data-page]');
+  if (!btn || btn.disabled) return;
+  const nextPage = parseInt(btn.dataset.page, 10);
+  if (!nextPage || nextPage === currentPage) return;
+  currentPage = nextPage;
+  applyFilters({ read: false, keepPage: true, persist: false, remember: false });
+  const results = document.getElementById('results-frame');
+  if (results && results.scrollIntoView) results.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+
+openFiltersBtn.addEventListener('click', function(){ setFiltersDrawer(true); });
+closeFiltersBtn.addEventListener('click', function(){ setFiltersDrawer(false); });
+filtersBackdrop.addEventListener('click', function(){ setFiltersDrawer(false); });
+applyFiltersBtn.addEventListener('click', function(){
+  applyFilters();
+  setFiltersDrawer(false);
+  const results = document.getElementById('results-frame');
+  if (results && results.scrollIntoView) results.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+document.addEventListener('keydown', function(e){
+  if (e.key === 'Escape' && filtersPanel.classList.contains('open')) setFiltersDrawer(false);
+});
+window.addEventListener('resize', function(){
+  if (!window.matchMedia('(max-width:700px)').matches && filtersPanel.classList.contains('open')) setFiltersDrawer(false);
 });
 
 searchInput.addEventListener('input', function(){ applyFilters(); });
@@ -753,7 +917,7 @@ jobList.addEventListener('click', async function(e){
   } else {
     job.status = wasOn ? null : 'ignored';
   }
-  applyFilters({ remember: false });
+  applyFilters({ remember: false, keepPage: true });
   try {
     const resp = await fetch(API_BASE + '/api/status', {
       method: 'POST',
@@ -768,7 +932,7 @@ jobList.addEventListener('click', async function(e){
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
   } catch (err) {
     job.status = prevStatus;
-    applyFilters({ remember: false });
+    applyFilters({ remember: false, keepPage: true });
   }
 });
 

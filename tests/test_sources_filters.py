@@ -204,6 +204,13 @@ def test_jobs_page_markup_has_tabs_filters_and_actions(client, db_path):
     assert 'value="mixed"' in html and "Email or online" in html
     assert 'value="unknown"' in html and "Not specified" in html
     assert 'id="remembered-list"' in html
+    assert 'id="open-filters-btn"' in html
+    assert 'id="filters-panel"' in html
+    assert 'id="close-filters-btn"' in html
+    assert 'id="apply-filters-btn"' in html
+    assert 'id="pagination"' in html
+    assert 'id="page-info"' in html
+    assert 'id="page-controls"' in html
     assert 'href="/sources"' in html
     # Sources chart/overview moved to /sources.
     assert "Jobs per source" not in html
