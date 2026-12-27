@@ -156,13 +156,13 @@
     <div class="brand">
       <small>Kenya market</small>
       <h1>Job sources</h1>
-      <p>Where the roles in the current run were found, with totals for this account.</p>
-      <div class="run-line"><span class="dot"></span>Current run{% if s.get('run_at_eat') %} · {{ s.get('run_at_eat') }}{% elif s.get('run_at') %} · {{ s.get('run_at')|replace('T', ' ') }}{% endif %}</div>
+      <p>Where the roles in the latest run were found, with totals for this account.</p>
+      <div class="run-line"><span class="dot"></span>LATEST RUN{% if s.get('run_at_eat') %} · {{ s.get('run_at_eat') }}{% elif s.get('run_at') %} · {{ s.get('run_at')|replace('T', ' ') }}{% endif %}</div>
     </div>
   </div>
 
   <div class="frame">
-    <div class="frame-head"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg>Current run overview</div>
+    <div class="frame-head"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg>Latest run overview</div>
     <div class="stats">
       <div class="stat"><div class="label"><svg class="ic" aria-hidden="true"><use href="#i-briefcase"/></svg>Total jobs</div><div class="value">{{ s.get('total_jobs', 0) }}</div></div>
       <div class="stat"><div class="label"><svg class="ic" aria-hidden="true"><use href="#i-layers"/></svg>Sources</div><div class="value">{{ s.get('source_count', 0) }}</div></div>
@@ -174,7 +174,7 @@
   <div class="frame">
     <div class="frame-head"><svg class="ic" aria-hidden="true"><use href="#i-layers"/></svg>Jobs per source</div>
     <div class="src-meta">
-      <h2>Sources in the current run</h2>
+      <h2>Sources in the latest run</h2>
       <div class="count">{{ s.get('source_count', 0) }} sources · {{ s.get('total_jobs', 0) }} jobs</div>
     </div>
     {% if srcs %}

@@ -114,7 +114,26 @@ def _current_user_payload():
 def _sources_payload(db_path, user_id):
     """Summarise the user's visible job feed/sources (feed-scoped after cron)."""
     conn = get_db(db_path)
+    latest_run_at = ""
     try:
+        # The Sources "Latest run" time should reflect the last per-user cron
+        # check, even when it found no new jobs (job last_seen only moves when
+        # postings are added/updated).
+        try:
+            last_run = conn.execute(
+                """
+                SELECT COALESCE(finished_at, started_at) AS run_at
+                FROM user_lookup_runs
+                WHERE user_id = ?
+                  AND COALESCE(finished_at, started_at) IS NOT NULL
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                (user_id,),
+            ).fetchone()
+            latest_run_at = (last_run["run_at"] or "") if last_run else ""
+        except Exception:
+            latest_run_at = ""
         feed_ready = has_user_feed(conn, user_id)
         if feed_ready:
             totals = conn.execute(
@@ -208,8 +227,8 @@ def _sources_payload(db_path, user_id):
             "source_count": int(totals["source_count"] or 0),
             "earliest": totals["earliest"] or "",
             "latest": totals["latest"] or "",
-            "run_at": totals["run_at"] or "",
-            "run_at_eat": _format_eat_timestamp(totals["run_at"]),
+            "run_at": latest_run_at or totals["run_at"] or "",
+            "run_at_eat": _format_eat_timestamp(latest_run_at or totals["run_at"]),
         },
         "sources": sources,
     }

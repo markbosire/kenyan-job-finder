@@ -195,7 +195,7 @@ Aggregator search/detail pages often add a hop before the employer/ATS posting. 
   - `POST /api/saved-searches` with filter JSON (e.g. `{q, source, location, date, level, type, method, tab}`) — upserts the normalized query; `method` is `email`, `form`, `mixed` or `unknown`; empty/all-default queries are rejected.
   - `DELETE /api/saved-searches/<id>` — forget a saved search (owner only).
   - Table: `saved_searches(id, user_id, label, query_json, created_at, updated_at, UNIQUE(user_id, query_json))`, pruned to the 12 most recent per user.
-- **Sources page (`/sources`)**: shows the sources in the current run — total/earliest/latest run stats, per-source job totals + share bars, applied/ignored counts for the user, posted-date ranges, and a **View jobs** link that opens `/?source=<name>`. JSON equivalent: `GET /api/sources` → `{summary: {...}, sources: [...]}`.
+- **Sources page (`/sources`)**: shows the sources in the latest run — total/earliest/latest run stats, per-source job totals + share bars, applied/ignored counts for the user, posted-date ranges, and a **View jobs** link that opens `/?source=<name>`. The **LATEST RUN** timestamp comes from the user's most recent `user_lookup_runs` check (falling back to job `last_seen` if no run exists) and is displayed in Nairobi **EAT** (`run_at_eat` in `GET /api/sources`, alongside raw `run_at`). JSON equivalent: `GET /api/sources` → `{summary: {...}, sources: [...]}`.
 - **UI**: grid/bordered theme with inline SVG icons, refreshed sage palette, coloured job meta chips (company/location/date/level/type/source), status-coloured tabs and buttons, and the same icon/colour treatment on profile, job detail, sources, login, and register pages.
 
 ### AI provider hierarchy & free-tier limits

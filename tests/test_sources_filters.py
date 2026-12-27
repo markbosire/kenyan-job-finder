@@ -156,10 +156,27 @@ def test_sources_page_and_api(db_path, app):
     html = page.get_data(as_text=True)
     assert "GoogleJobs" in html
     assert "Fuzu" in html
-    assert "Current run" in html
+    assert "LATEST RUN" in html
+    assert "Current run" not in html
     assert "2026-12-25 11:00:00 EAT" in html
     assert "2026-12-25 08:00:00" not in html
     assert "/?source=Fuzu" in html
+
+    # A recent per-user cron check is shown even when no new jobs arrived.
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        """INSERT INTO user_lookup_runs
+           (user_id, started_at, finished_at, status)
+           VALUES (1, '2026-12-27T11:00:02Z', '2026-12-27T11:00:43Z', 'ok')"""
+    )
+    conn.commit()
+    conn.close()
+    latest = register_c.get("/api/sources").get_json()
+    assert latest["summary"]["run_at"] == "2026-12-27T11:00:43Z"
+    assert latest["summary"]["run_at_eat"] == "2026-12-27 14:00:43 EAT"
+    latest_html = register_c.get("/sources").get_data(as_text=True)
+    assert "LATEST RUN" in latest_html
+    assert "2026-12-27 14:00:43 EAT" in latest_html
 
 
 def test_sources_requires_auth_and_complete_profile(client):
