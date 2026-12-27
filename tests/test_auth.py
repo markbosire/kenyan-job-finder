@@ -130,6 +130,20 @@ def test_register_validation_and_duplicates(client):
     assert malformed.status_code == 400
 
 
+def test_password_visibility_toggles_present(client):
+    for path, expected_count in (("/login", 1), ("/register", 2)):
+        html = client.get(path).get_data(as_text=True)
+        assert html.count('data-password-toggle=') == expected_count
+        assert 'class="password-toggle"' in html
+        assert 'aria-label="Show password"' in html
+        assert 'aria-pressed="false"' in html
+        assert 'id="i-eye"' in html
+        assert 'id="i-eye-off"' in html
+        assert "btn.dataset.passwordToggle" in html
+        assert "target.type = show ? 'text' : 'password'" in html
+        assert "use.setAttribute('href', show ? '#i-eye-off' : '#i-eye')" in html
+
+
 def test_dashboard_and_api_require_auth(client):
     resp = client.get("/api/jobs")
     assert resp.status_code == 401
