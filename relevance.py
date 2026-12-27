@@ -230,8 +230,10 @@ def filter_relevant_jobs(jobs, keywords, log=None, title_only=True):
 def filter_relevant_database(db_path, keywords, dry_run=False, log=None):
     """Prune non-matching jobs from an existing DB.
 
-    Jobs referenced by job_status or generated_documents are kept regardless so
-    user tracking/generated kits are never orphaned. Returns stats.
+    Jobs referenced by per-user feed membership (user_jobs), job tracking
+    statuses, generated documents, or matching any complete user profile are
+    kept regardless so profile-specific feeds/kits are never orphaned. Returns
+    stats.
     """
     from app.db import get_db, init_db_conn
 
@@ -240,16 +242,33 @@ def filter_relevant_database(db_path, keywords, dry_run=False, log=None):
     try:
         init_db_conn(conn)
         rows = [dict(r) for r in conn.execute(
-            "SELECT url, title, description, source FROM jobs"
+            "SELECT url, title, company, location, date_posted, source, "
+            "description FROM jobs"
         ).fetchall()]
         protected = set()
-        for table, col in (("job_status", "url"), ("generated_documents", "job_url")):
+        for table, col in (
+            ("job_status", "url"),
+            ("generated_documents", "job_url"),
+            ("user_jobs", "url"),
+        ):
             try:
                 for r in conn.execute(f"SELECT DISTINCT {col} FROM {table}"):
                     if r[0]:
                         protected.add(r[0])
             except Exception:
                 pass
+        profiles = []
+        try:
+            from app.user_jobs import list_complete_profiles, match_job_for_profile
+            profiles = list_complete_profiles(conn)
+            if profiles:
+                for job in rows:
+                    if job.get("url") in protected:
+                        continue
+                    if any(match_job_for_profile(job, profile) for profile in profiles):
+                        protected.add(job["url"])
+        except Exception:
+            profiles = []
         stats = {}
         to_delete = []
         for job in rows:

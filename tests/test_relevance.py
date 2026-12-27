@@ -149,6 +149,7 @@ def test_filter_relevant_database_prunes_and_protects_user_jobs(tmp_path):
         ("https://x.test/boat", "Boat Engineer"),
         ("https://x.test/video", "Video Editor"),
         ("https://x.test/protected", "Lead Security Engineer"),
+        ("https://x.test/feed", "Programme Officer"),
     ]:
         conn.execute(
             "INSERT INTO jobs (url, title, company, location, date_posted, source, description) "
@@ -161,14 +162,69 @@ def test_filter_relevant_database_prunes_and_protects_user_jobs(tmp_path):
         "email_subject, email_body, cv_pdf_path, cover_pdf_path) "
         "VALUES (1, 'https://x.test/protected', 'cv', 'cl', 's', 'b', '/tmp/a.pdf', '/tmp/b.pdf')"
     )
+    conn.execute(
+        "INSERT INTO user_jobs (user_id, url, matched_keyword) "
+        "VALUES (1, 'https://x.test/feed', 'Programme Officer')"
+    )
     conn.commit()
     conn.close()
 
     stats, removed, protected = filter_relevant_database(db_path, DEFAULT_KEYWORDS)
     assert removed == 2
+    assert protected == 2
+    assert stats["Test"]["total"] == 5 and stats["Test"]["kept"] == 3
+    conn = sqlite3.connect(db_path)
+    urls = {r[0] for r in conn.execute("SELECT url FROM jobs")}
+    feed_urls = {r[0] for r in conn.execute("SELECT url FROM user_jobs")}
+    conn.close()
+    assert urls == {
+        "https://x.test/keep", "https://x.test/protected", "https://x.test/feed"
+    }
+    assert feed_urls == {"https://x.test/feed"}
+
+
+def test_filter_relevant_database_protects_complete_profile_matches(tmp_path):
+    import json
+
+    db_path = str(tmp_path / "jobs.db")
+    conn = get_db(db_path)
+    init_db_conn(conn)
+    conn.execute(
+        "INSERT INTO users (email, name, password_hash) VALUES ('p@x.com','P','x')"
+    )
+    uid = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+    conn.execute(
+        """INSERT INTO user_profiles
+           (user_id, full_name, location, desired_jobs, job_levels)
+           VALUES (?, 'Policy User', 'Nairobi', ?, ?)""",
+        (uid, json.dumps(["Policy Analyst"]), json.dumps(["Mid level"])),
+    )
+    conn.execute(
+        "INSERT INTO user_experiences (user_id, job_title, company, is_current) "
+        "VALUES (?, 'Policy Analyst', 'Org', 1)",
+        (uid,),
+    )
+    conn.execute(
+        "INSERT INTO user_skills (user_id, name) VALUES (?, 'Research')", (uid,)
+    )
+    for url, title in [
+        ("https://x.test/policy", "Policy Analyst"),
+        ("https://x.test/tech", "Software Engineer"),
+        ("https://x.test/boat", "Boat Engineer"),
+    ]:
+        conn.execute(
+            "INSERT INTO jobs (url, title, company, location, date_posted, source, description) "
+            "VALUES (?, ?, 'Co', 'Nairobi', '2026-12-20', 'Test', 'desc')",
+            (url, title),
+        )
+    conn.commit()
+    conn.close()
+
+    stats, removed, protected = filter_relevant_database(db_path, DEFAULT_KEYWORDS)
+    assert removed == 1
     assert protected == 1
-    assert stats["Test"]["total"] == 4 and stats["Test"]["kept"] == 2
+    assert stats["Test"]["total"] == 3 and stats["Test"]["kept"] == 2
     conn = sqlite3.connect(db_path)
     urls = {r[0] for r in conn.execute("SELECT url FROM jobs")}
     conn.close()
-    assert urls == {"https://x.test/keep", "https://x.test/protected"}
+    assert urls == {"https://x.test/policy", "https://x.test/tech"}
