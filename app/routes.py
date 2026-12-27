@@ -2,6 +2,7 @@
 
 import base64
 import json
+import math
 import os
 from datetime import datetime, timedelta, timezone
 
@@ -20,7 +21,14 @@ from flask_login import current_user, login_required
 
 from . import ai, cv
 from .candidate_profile import load_candidate_profile
-from .classification import JOB_TYPE_OPTIONS, classify_job_for_profile
+from .classification import (
+    JOB_TYPE_OPTIONS,
+    classify_job_for_profile,
+    job_level_for,
+    job_type_for,
+    job_type_for_policy,
+    profile_job_type_taxonomy,
+)
 from .application_method import (
     application_method_label,
     application_method_tooltip,
@@ -287,118 +295,369 @@ def health():
     return jsonify({"ok": True})
 
 
+PAGE_SIZE_DEFAULT = 20
+PAGE_SIZE_MAX = 100
+PAGE_DATE_CUTOFFS = {"1d": 1, "3d": 3, "7d": 7, "14d": 14, "30d": 30}
+
+
+def _escape_like(value):
+    """Escape a user search term for SQLite LIKE ... ESCAPE '\'."""
+    return (
+        str(value or "")
+        .replace("\\", "\\\\")
+        .replace("%", "\\%")
+        .replace("_", "\\_")
+    )
+
+
+def _row_get(row, name, default=None):
+    try:
+        value = row[name]
+    except (KeyError, IndexError, TypeError):
+        return default
+    return default if value is None else value
+
+
+def _serialize_job_row(r, profile, feed_ready):
+    """Build the public job payload for one DB row."""
+    raw_job = {
+        "url": r["url"],
+        "title": r["title"],
+        "company": r["company"],
+        "location": r["location"],
+        "date_posted": r["date_posted"],
+        "source": r["source"],
+        "description": r["description"],
+        "status": r["status"],
+        "direct_url": r["direct_url"] or "",
+        "direct_url_status": r["direct_url_status"] or "",
+    }
+    analysis = resolve_application_method(raw_job, r)
+    evidence = analysis.get("evidence") or []
+    method = analysis.get("method") or "unknown"
+    job = dict(raw_job)
+    api_status = raw_job.get("direct_url_status") or ""
+    api_posting_url = raw_job["direct_url"] or raw_job["url"]
+    api_can_open = bool(
+        api_posting_url.startswith(("http://", "https://"))
+        and not is_search_results_url(api_posting_url)
+        and api_status not in ("expired", "removed")
+    )
+    job.update({
+        "direct_url": api_posting_url,
+        "direct_url_resolved": bool(
+            raw_job["direct_url"]
+            and raw_job["direct_url"] != raw_job["url"]
+        ),
+        "direct_url_usable": api_can_open,
+        "job_level": "",
+        "job_type": "",
+        "application_method": method,
+        "application_method_label": application_method_label(method),
+        "application_method_confidence": float(
+            analysis.get("confidence") or 0.0
+        ),
+        "application_method_evidence": evidence,
+        "application_method_tooltip": application_method_tooltip(
+            evidence, method, notes=analysis.get("notes"),
+            fetch_errors=analysis.get("fetch_errors"),
+        ),
+        "application_method_checked_at": analysis.get("checked_at"),
+        "application_method_fresh": bool(analysis.get("fresh")),
+        "feed_ready": feed_ready,
+        "matched_keyword": (_row_get(r, "matched_keyword", "") or "") if feed_ready else "",
+        "delivered_at": (_row_get(r, "delivered_at", "") or "") if feed_ready else "",
+        "first_delivered_at": (_row_get(r, "first_delivered_at", "") or "") if feed_ready else "",
+        "is_new": bool(_row_get(r, "is_new", 0)) if feed_ready else False,
+    })
+    job["job_level"], job["job_type"] = classify_job_for_profile(job, profile)
+    return job
+
+
+def _jobs_scope_sql(feed_ready):
+    """SQL join/where fragment and bound params for the visible user scope."""
+    join = (
+        "FROM jobs j "
+        "LEFT JOIN job_status s ON s.url = j.url AND s.user_id = ? "
+        "LEFT JOIN user_jobs uj ON uj.url = j.url AND uj.user_id = ? "
+        f"WHERE {visible_jobs_sql('j')}"
+    )
+    if feed_ready:
+        join += " AND (uj.url IS NOT NULL OR s.status IS NOT NULL)"
+    return join
+
+
+def _paginated_job_select_sql_for(feed_ready):
+    return f"""
+        SELECT j.url, j.title, j.company, j.location, j.date_posted,
+               j.source, j.description, j.direct_url,
+               j.direct_url_status, j.application_method,
+               j.application_method_confidence,
+               j.application_method_evidence,
+               j.application_method_checked_at,
+               j.application_method_fingerprint, s.status,
+               uj.matched_keyword, uj.delivered_at,
+               uj.first_delivered_at, uj.is_new
+        {_jobs_scope_sql(feed_ready)}
+    """
+
+
+def _job_counts(conn, user_id, feed_ready):
+    scope = _jobs_scope_sql(feed_ready)
+    rows = conn.execute(
+        f"""
+        SELECT COALESCE(s.status, '') AS status, COUNT(*) AS n
+        {scope}
+        GROUP BY COALESCE(s.status, '')
+        """,
+        (user_id, user_id),
+    ).fetchall()
+    counts = {"all": 0, "bookmarked": 0, "applied": 0, "ignored": 0}
+    for row in rows:
+        status = str(row["status"] or "")
+        key = status or "all"
+        if key in counts:
+            counts[key] = int(row["n"] or 0)
+    return counts
+
+
+def _job_facets(conn, user_id, profile, feed_ready):
+    scope = _jobs_scope_sql(feed_ready)
+    sources = [
+        str(r["source"] or "Unknown")
+        for r in conn.execute(
+            f"""
+            SELECT DISTINCT COALESCE(NULLIF(j.source, ''), 'Unknown') AS source
+            {scope}
+            ORDER BY source COLLATE NOCASE ASC
+            """,
+            (user_id, user_id),
+        ).fetchall()
+    ]
+    taxonomy = profile_job_type_taxonomy(profile)
+    levels = set()
+    types = set()
+    for row in conn.execute(
+        f"""
+        SELECT j.title, SUBSTR(COALESCE(j.description, ''), 1, 900) AS description
+        {scope}
+        """,
+        (user_id, user_id),
+    ):
+        title = row["title"] or ""
+        description = row["description"] or ""
+        levels.add(job_level_for(title, description))
+        if taxonomy == "policy":
+            types.add(job_type_for_policy(title, description))
+        else:
+            types.add(job_type_for(title, description))
+    return {
+        "sources": sources,
+        "levels": sorted(levels),
+        "types": sorted(types),
+    }
+
+
+def _parse_pagination_args(args):
+    try:
+        page = max(1, int(args.get("page", 1)))
+    except (TypeError, ValueError):
+        page = 1
+    try:
+        per_page = int(args.get("per_page", PAGE_SIZE_DEFAULT))
+    except (TypeError, ValueError):
+        per_page = PAGE_SIZE_DEFAULT
+    per_page = max(1, min(PAGE_SIZE_MAX, per_page))
+    return page, per_page
+
+
+def _paginated_jobs_payload(conn, profile, user_id, feed_ready, args):
+    page, per_page = _parse_pagination_args(args)
+    tab = str(args.get("tab") or "all").strip().lower()
+    if tab not in ("all", "bookmarked", "applied", "ignored"):
+        tab = "all"
+    q = str(args.get("q") or "").strip()
+    source = str(args.get("source") or "").strip()
+    location = str(args.get("location") or "").strip()
+    date = str(args.get("date") or "").strip()
+    level = str(args.get("level") or "").strip()
+    type_filter = str(args.get("type") or "").strip()
+    method_filter = str(args.get("method") or "").strip()
+    include_facets = str(args.get("include_facets") or "").strip().lower() in (
+        "1", "true", "yes", "on"
+    )
+
+    scope = _jobs_scope_sql(feed_ready)
+    conditions = []
+    params = [user_id, user_id]
+    if tab == "all":
+        conditions.append("COALESCE(s.status, '') = ''")
+    else:
+        conditions.append("s.status = ?")
+        params.append(tab)
+    if source and source.lower() != "all":
+        conditions.append("COALESCE(NULLIF(j.source, ''), 'Unknown') = ?")
+        params.append(source)
+    if location:
+        conditions.append("LOWER(COALESCE(j.location, '')) LIKE ? ESCAPE '\\'")
+        params.append(f"%{_escape_like(location.lower())}%")
+    if q:
+        like = f"%{_escape_like(q.lower())}%"
+        conditions.append(
+            "(LOWER(COALESCE(j.title, '')) LIKE ? ESCAPE '\\' OR "
+            "LOWER(COALESCE(j.company, '')) LIKE ? ESCAPE '\\' OR "
+            "LOWER(COALESCE(j.location, '')) LIKE ? ESCAPE '\\' OR "
+            "LOWER(COALESCE(j.source, '')) LIKE ? ESCAPE '\\' OR "
+            "LOWER(COALESCE(j.description, '')) LIKE ? ESCAPE '\\')"
+        )
+        params.extend([like] * 5)
+    if date:
+        today = datetime.now(timezone.utc).date()
+        date_glob = "j.date_posted GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'"
+        if date == "older":
+            cutoff = (today - timedelta(days=30)).isoformat()
+            conditions.append(f"j.date_posted != '' AND {date_glob} AND j.date_posted < ?")
+            params.append(cutoff)
+        elif date in PAGE_DATE_CUTOFFS:
+            cutoff = (today - timedelta(days=PAGE_DATE_CUTOFFS[date])).isoformat()
+            conditions.append(f"j.date_posted != '' AND {date_glob} AND j.date_posted >= ?")
+            params.append(cutoff)
+
+    where_extra = (" AND " + " AND ".join(conditions)) if conditions else ""
+    order_by = " ORDER BY j.last_seen DESC, j.date_posted DESC, j.url ASC"
+    base_where = scope + where_extra
+    python_filter = bool(level or type_filter or method_filter)
+
+    select_cols = """
+        j.url, j.title, j.company, j.location, j.date_posted,
+        j.source, j.description, j.direct_url,
+        j.direct_url_status, j.application_method,
+        j.application_method_confidence,
+        j.application_method_evidence,
+        j.application_method_checked_at,
+        j.application_method_fingerprint, s.status,
+        uj.matched_keyword, uj.delivered_at,
+        uj.first_delivered_at, uj.is_new
+    """
+
+    if python_filter:
+        rows = conn.execute(
+            f"SELECT {select_cols} {base_where}{order_by}",
+            tuple(params),
+        ).fetchall()
+        matches = []
+        taxonomy = profile_job_type_taxonomy(profile)
+        for row in rows:
+            title = row["title"] or ""
+            description = row["description"] or ""
+            if level and job_level_for(title, description) != level:
+                continue
+            if type_filter:
+                job_type = (
+                    job_type_for_policy(title, description)
+                    if taxonomy == "policy"
+                    else job_type_for(title, description)
+                )
+                if job_type != type_filter:
+                    continue
+            if method_filter:
+                raw_job = {
+                    "url": row["url"], "title": row["title"],
+                    "company": row["company"], "location": row["location"],
+                    "date_posted": row["date_posted"], "source": row["source"],
+                    "description": row["description"], "status": row["status"],
+                    "direct_url": row["direct_url"] or "",
+                    "direct_url_status": row["direct_url_status"] or "",
+                }
+                analysis = resolve_application_method(raw_job, row)
+                method = analysis.get("method") or "unknown"
+                if method_filter == "email":
+                    if method not in ("email", "mixed"):
+                        continue
+                elif method_filter == "form":
+                    if method not in ("form", "mixed"):
+                        continue
+                elif method != method_filter:
+                    continue
+            matches.append(row)
+        total = len(matches)
+        total_pages = max(1, math.ceil(total / per_page)) if total else 0
+        if total_pages and page > total_pages:
+            page = total_pages
+        if not total:
+            page = 1
+        start_idx = (page - 1) * per_page
+        page_rows = matches[start_idx:start_idx + per_page]
+    else:
+        total = int(conn.execute(
+            f"SELECT COUNT(*) {base_where}", tuple(params)
+        ).fetchone()[0] or 0)
+        total_pages = max(1, math.ceil(total / per_page)) if total else 0
+        if total_pages and page > total_pages:
+            page = total_pages
+        if not total:
+            page = 1
+        offset = (page - 1) * per_page
+        page_rows = conn.execute(
+            f"SELECT {select_cols} {base_where}{order_by} LIMIT ? OFFSET ?",
+            tuple(params) + (per_page, offset),
+        ).fetchall()
+
+    jobs = [_serialize_job_row(row, profile, feed_ready) for row in page_rows]
+    counts = _job_counts(conn, user_id, feed_ready)
+    payload = {
+        "jobs": jobs,
+        "pagination": {
+            "page": page,
+            "per_page": per_page,
+            "total": total,
+            "total_pages": total_pages,
+            "start": ((page - 1) * per_page + 1) if total else 0,
+            "end": min(total, page * per_page) if total else 0,
+            "has_prev": page > 1,
+            "has_next": page < total_pages,
+        },
+        "counts": counts,
+        "feed_ready": feed_ready,
+    }
+    if include_facets:
+        payload["facets"] = _job_facets(conn, user_id, profile, feed_ready)
+    return payload
+
+
 @bp.route("/api/jobs")
 @login_required
 @profile_complete_required
 def jobs():
     profile = get_profile(current_app.config["DATABASE"], current_user.id)
+    paginated = (
+        "page" in request.args
+        or "per_page" in request.args
+        or request.args.get("paginated") in ("1", "true", "yes")
+    )
     conn = get_db(current_app.config["DATABASE"])
     try:
         feed_ready = has_user_feed(conn, current_user.id)
-        if feed_ready:
-            rows = conn.execute(
-                f"""
-                SELECT j.url, j.title, j.company, j.location, j.date_posted,
-                       j.source, j.description, j.direct_url,
-                       j.direct_url_status, j.application_method,
-                       j.application_method_confidence,
-                       j.application_method_evidence,
-                       j.application_method_checked_at,
-                       j.application_method_fingerprint, s.status,
-                       uj.matched_keyword, uj.delivered_at,
-                       uj.first_delivered_at, uj.is_new
-                FROM jobs j
-                LEFT JOIN job_status s
-                       ON j.url = s.url AND s.user_id = ?
-                LEFT JOIN user_jobs uj
-                       ON uj.url = j.url AND uj.user_id = ?
-                WHERE {visible_jobs_sql('j')}
-                  AND (uj.url IS NOT NULL OR s.status IS NOT NULL)
-                ORDER BY j.last_seen DESC, j.date_posted DESC
-                """,
-                (current_user.id, current_user.id),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                f"""
-                SELECT j.url, j.title, j.company, j.location, j.date_posted,
-                       j.source, j.description, j.direct_url,
-                       j.direct_url_status, j.application_method,
-                       j.application_method_confidence,
-                       j.application_method_evidence,
-                       j.application_method_checked_at,
-                       j.application_method_fingerprint, s.status,
-                       NULL AS matched_keyword, NULL AS delivered_at,
-                       NULL AS first_delivered_at, 0 AS is_new
-                FROM jobs j
-                LEFT JOIN job_status s
-                       ON j.url = s.url AND s.user_id = ?
-                WHERE {visible_jobs_sql('j')}
-                ORDER BY j.last_seen DESC, j.date_posted DESC
-                """,
-                (current_user.id,),
-            ).fetchall()
+        if paginated:
+            payload = _paginated_jobs_payload(
+                conn, profile, current_user.id, feed_ready, request.args
+            )
+            response = jsonify(payload)
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        rows = conn.execute(
+            _paginated_job_select_sql_for(feed_ready) + """
+            ORDER BY j.last_seen DESC, j.date_posted DESC
+            """,
+            (current_user.id, current_user.id),
+        ).fetchall()
+        result = [_serialize_job_row(r, profile, feed_ready) for r in rows]
     finally:
         conn.close()
 
-    result = []
-    for r in rows:
-        raw_job = {
-            "url": r["url"],
-            "title": r["title"],
-            "company": r["company"],
-            "location": r["location"],
-            "date_posted": r["date_posted"],
-            "source": r["source"],
-            "description": r["description"],
-            "status": r["status"],
-            "direct_url": r["direct_url"] or "",
-            "direct_url_status": r["direct_url_status"] or "",
-        }
-        analysis = resolve_application_method(raw_job, r)
-        evidence = analysis.get("evidence") or []
-        method = analysis.get("method") or "unknown"
-        job = dict(raw_job)
-        api_status = raw_job.get("direct_url_status") or ""
-        api_posting_url = raw_job["direct_url"] or raw_job["url"]
-        api_can_open = bool(
-            api_posting_url.startswith(("http://", "https://"))
-            and not is_search_results_url(api_posting_url)
-            and api_status not in ("expired", "removed")
-        )
-        job.update({
-            "direct_url": api_posting_url,
-            "direct_url_resolved": bool(
-                raw_job["direct_url"]
-                and raw_job["direct_url"] != raw_job["url"]
-            ),
-            "direct_url_usable": api_can_open,
-            "job_level": "",
-            "job_type": "",
-            "application_method": method,
-            "application_method_label": application_method_label(method),
-            "application_method_confidence": float(
-                analysis.get("confidence") or 0.0
-            ),
-            "application_method_evidence": evidence,
-            "application_method_tooltip": application_method_tooltip(
-                evidence, method, notes=analysis.get("notes"),
-                fetch_errors=analysis.get("fetch_errors"),
-            ),
-            "application_method_checked_at": analysis.get("checked_at"),
-            "application_method_fresh": bool(analysis.get("fresh")),
-            "feed_ready": feed_ready,
-            "matched_keyword": r["matched_keyword"] or "",
-            "delivered_at": r["delivered_at"] or "",
-            "first_delivered_at": r["first_delivered_at"] or "",
-            "is_new": bool(r["is_new"]),
-        })
-        job["job_level"], job["job_type"] = classify_job_for_profile(job, profile)
-        result.append(job)
     response = jsonify(result)
     response.headers["Cache-Control"] = "no-store"
     return response
-
 
 @bp.route("/api/feed/runs")
 @login_required

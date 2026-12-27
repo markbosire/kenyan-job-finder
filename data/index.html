@@ -99,7 +99,39 @@
   .rem-remove:hover{color:var(--red);background:var(--red-soft);}
   .rem-apply:focus-visible,.rem-remove:focus-visible{outline:2px solid var(--green);outline-offset:-2px;}
 
-  .job-list{padding:0;background:#fff;}
+  .frame-head{position:relative;}
+  .results-loading{position:absolute;right:16px;top:50%;transform:translateY(-50%);font-family:'PT Mono',monospace;font-size:10px;letter-spacing:0.04em;text-transform:none;color:var(--ink-soft);font-weight:400;transition:opacity 0.15s ease;}
+  .results-loading[hidden]{display:none;}
+  .job-list{padding:0;background:#fff;transition:opacity 0.15s ease;}
+  .job-list[aria-busy="true"]{cursor:progress;}
+  .job-list.is-refreshing{opacity:0.62;pointer-events:none;}
+  @keyframes skeleton-shimmer{0%{background-position:200% 0;}100%{background-position:-200% 0;}}
+  .sk{display:block;border-radius:4px;background:linear-gradient(90deg,#E8ECE9 25%,#F7F9F7 37%,#E8ECE9 63%);background-size:400% 100%;animation:skeleton-shimmer 1.35s ease-in-out infinite;}
+  .skeleton-row{cursor:default;pointer-events:none;}
+  .skeleton-row:hover{background:#fff;}
+  .skeleton-row .sk-title{height:16px;width:min(62%,460px);margin-bottom:4px;}
+  .skeleton-row .sk-source{height:11px;width:92px;margin-top:2px;}
+  .skeleton-row .sk-meta{display:flex;flex-wrap:wrap;gap:8px 14px;margin-top:12px;}
+  .skeleton-row .sk-meta .sk{height:11px;border-radius:3px;}
+  .skeleton-row .sk-meta .sk:nth-child(1){width:96px;}
+  .skeleton-row .sk-meta .sk:nth-child(2){width:120px;}
+  .skeleton-row .sk-meta .sk:nth-child(3){width:78px;}
+  .skeleton-row .sk-meta .sk:nth-child(4){width:72px;}
+  .skeleton-row .sk-meta .sk:nth-child(5){width:92px;}
+  .skeleton-row .sk-desc{height:12px;width:100%;margin-top:16px;}
+  .skeleton-row .sk-desc.short{width:74%;margin-top:8px;}
+  .skeleton-row .sk-bottom{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-top:20px;}
+  .skeleton-row .sk-btn{height:34px;width:112px;border-radius:5px;}
+  .skeleton-row .sk-btns{display:flex;gap:8px;}
+  .skeleton-row .sk-btns .sk{width:86px;}
+  .tab .n.is-loading{min-width:26px;background:linear-gradient(90deg,#DDE5E0 25%,#F2F6F3 37%,#DDE5E0 63%);background-size:400% 100%;animation:skeleton-shimmer 1.35s ease-in-out infinite;color:transparent;}
+  .loading-retry{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:38px;margin-top:14px;padding:8px 16px;border:1px solid var(--green);border-radius:5px;background:var(--green-soft);color:var(--green);font-family:'PT Mono',monospace;font-size:11px;cursor:pointer;}
+  .loading-retry:hover{background:var(--green);color:#fff;}
+  @media(prefers-reduced-motion:reduce){.sk,.tab .n.is-loading{animation:none;}}
+  @media(max-width:700px){
+    .results-loading{position:static;transform:none;display:block;text-align:center;margin-left:8px;font-size:9.5px;}
+    .results-loading[hidden]{display:none;}
+  }
   .job-row{padding:28px 44px;border-bottom:1px solid var(--line);transition:background-color 0.15s ease;cursor:pointer;}
   .job-row:hover{background:#FAFCFB;}
   .job-row:last-child{border-bottom:none;}
@@ -266,10 +298,10 @@
   <div class="frame">
     <div class="frame-head"><svg class="ic" aria-hidden="true"><use href="#i-kanban"/></svg>Job tracker — application pipeline</div>
     <div class="tabs" id="tab-bar" role="tablist" aria-label="Job status">
-      <button type="button" class="tab active" data-tab="all" role="tab" aria-selected="true"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg>All Jobs <span class="n" id="count-all">0</span></button>
-      <button type="button" class="tab" data-tab="bookmarked" role="tab" aria-selected="false"><svg class="ic" aria-hidden="true"><use href="#i-bookmark"/></svg>Bookmarked Jobs <span class="n" id="count-bookmarked">0</span></button>
-      <button type="button" class="tab" data-tab="applied" role="tab" aria-selected="false"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>Applied Jobs <span class="n" id="count-applied">0</span></button>
-      <button type="button" class="tab" data-tab="ignored" role="tab" aria-selected="false"><svg class="ic" aria-hidden="true"><use href="#i-eye-off"/></svg>Ignored Jobs <span class="n" id="count-ignored">0</span></button>
+      <button type="button" class="tab active" data-tab="all" role="tab" aria-selected="true"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg>All Jobs <span class="n is-loading" id="count-all" aria-label="Loading count"></span></button>
+      <button type="button" class="tab" data-tab="bookmarked" role="tab" aria-selected="false"><svg class="ic" aria-hidden="true"><use href="#i-bookmark"/></svg>Bookmarked Jobs <span class="n is-loading" id="count-bookmarked" aria-label="Loading count"></span></button>
+      <button type="button" class="tab" data-tab="applied" role="tab" aria-selected="false"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>Applied Jobs <span class="n is-loading" id="count-applied" aria-label="Loading count"></span></button>
+      <button type="button" class="tab" data-tab="ignored" role="tab" aria-selected="false"><svg class="ic" aria-hidden="true"><use href="#i-eye-off"/></svg>Ignored Jobs <span class="n is-loading" id="count-ignored" aria-label="Loading count"></span></button>
     </div>
   </div>
 
@@ -332,7 +364,7 @@
       <div class="field field-actions">
         <label>Matching jobs</label>
         <div class="field-actions-row">
-          <div class="shown-pill"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg><span id="filter-count" aria-live="polite">0 shown</span></div>
+          <div class="shown-pill"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg><span id="filter-count" aria-live="polite">Loading…</span></div>
           <button type="button" class="clear-btn" id="clear-btn" disabled><svg class="ic" aria-hidden="true"><use href="#i-reset"/></svg>Clear filters</button>
         </div>
       </div>
@@ -342,13 +374,19 @@
       <div class="remembered-list" id="remembered-list"></div>
     </div>
     <div class="filters-drawer-footer">
-      <button type="button" class="filters-apply-btn" id="apply-filters-btn"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg>Show <span id="drawer-filter-count">0</span> jobs</button>
+      <button type="button" class="filters-apply-btn" id="apply-filters-btn"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg>Show <span id="drawer-filter-count">…</span> jobs</button>
     </div>
   </div>
 
-  <div class="frame" id="results-frame">
-    <div class="frame-head"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg>Results</div>
-    <div class="job-list" id="job-list"></div>
+  <div class="frame" id="results-frame" aria-busy="true">
+    <div class="frame-head"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg>Results <span class="results-loading" id="results-loading" role="status" aria-live="polite">Loading jobs…</span></div>
+    <div class="job-list" id="job-list" aria-live="polite" aria-busy="true">
+      <div class="job-row skeleton-row" aria-hidden="true"><div class="job-top"><div class="sk sk-title"></div><div class="sk sk-source"></div></div><div class="sk-meta"><span class="sk"></span><span class="sk"></span><span class="sk"></span><span class="sk"></span><span class="sk"></span></div><div class="sk sk-desc"></div><div class="sk sk-desc short"></div><div class="sk-bottom"><div class="sk sk-btn"></div><div class="sk-btns"><span class="sk sk-btn"></span><span class="sk sk-btn"></span><span class="sk sk-btn"></span></div></div></div>
+      <div class="job-row skeleton-row" aria-hidden="true"><div class="job-top"><div class="sk sk-title"></div><div class="sk sk-source"></div></div><div class="sk-meta"><span class="sk"></span><span class="sk"></span><span class="sk"></span><span class="sk"></span><span class="sk"></span></div><div class="sk sk-desc"></div><div class="sk sk-desc short"></div><div class="sk-bottom"><div class="sk sk-btn"></div><div class="sk-btns"><span class="sk sk-btn"></span><span class="sk sk-btn"></span><span class="sk sk-btn"></span></div></div></div>
+      <div class="job-row skeleton-row" aria-hidden="true"><div class="job-top"><div class="sk sk-title"></div><div class="sk sk-source"></div></div><div class="sk-meta"><span class="sk"></span><span class="sk"></span><span class="sk"></span><span class="sk"></span><span class="sk"></span></div><div class="sk sk-desc"></div><div class="sk sk-desc short"></div><div class="sk-bottom"><div class="sk sk-btn"></div><div class="sk-btns"><span class="sk sk-btn"></span><span class="sk sk-btn"></span><span class="sk sk-btn"></span></div></div></div>
+      <div class="job-row skeleton-row" aria-hidden="true"><div class="job-top"><div class="sk sk-title"></div><div class="sk sk-source"></div></div><div class="sk-meta"><span class="sk"></span><span class="sk"></span><span class="sk"></span><span class="sk"></span><span class="sk"></span></div><div class="sk sk-desc"></div><div class="sk sk-desc short"></div><div class="sk-bottom"><div class="sk sk-btn"></div><div class="sk-btns"><span class="sk sk-btn"></span><span class="sk sk-btn"></span><span class="sk sk-btn"></span></div></div></div>
+      <div class="job-row skeleton-row" aria-hidden="true"><div class="job-top"><div class="sk sk-title"></div><div class="sk sk-source"></div></div><div class="sk-meta"><span class="sk"></span><span class="sk"></span><span class="sk"></span><span class="sk"></span><span class="sk"></span></div><div class="sk sk-desc"></div><div class="sk sk-desc short"></div><div class="sk-bottom"><div class="sk sk-btn"></div><div class="sk-btns"><span class="sk sk-btn"></span><span class="sk sk-btn"></span><span class="sk sk-btn"></span></div></div></div>
+    </div>
     <div class="pagination" id="pagination" hidden>
       <div class="page-info" id="page-info"></div>
       <div class="page-controls" id="page-controls"></div>
@@ -364,17 +402,23 @@ const LEVEL_ORDER = ['Internship','Entry level','Junior','Mid level','Senior','L
 const TYPE_ORDER = ['Research & Policy','Politics & Elections','Programme Management','International Relations','Monitoring & Evaluation','ESG & Sustainability','Climate & Environment','Communications & Advocacy','Marketing & Social Media','Governance & Compliance','Security & Intelligence','Humanitarian & Refugee','Gender & Inclusion','Development & Trade','Sales & Business Development','Customer Service & Success','Administrative & Office Support','Records & Information Management','HR, Procurement & Logistics','Operations & Admin','Backend','Frontend','Full Stack','Mobile','DevOps / Cloud','Data','AI / ML','QA / Testing','Security','IT Support','Design / UX','Product / Project','Software Engineering','Other'];
 const DEFAULT_STATE = { tab: 'all', q: '', source: 'all', location: '', date: '', level: '', type: '', method: '' };
 const DATE_VALUES = ['1d', '3d', '7d', '14d', '30d', 'older'];
-const DATE_DAYS = { '1d': 1, '3d': 3, '7d': 7, '14d': 14, '30d': 30 };
 const METHOD_VALUES = ['email', 'form', 'mixed', 'unknown'];
 const METHOD_LABELS = { email: 'Email CV', form: 'Online form', mixed: 'Email or online', unknown: 'Not specified' };
 const STORAGE_PREFIX = 'wueh.jobs.filters.';
 
 let JOBS = [];
+let PAGINATION = { page: 1, per_page: PAGE_SIZE, total: 0, total_pages: 0, start: 0, end: 0, has_prev: false, has_next: false };
+let COUNTS = { all: 0, bookmarked: 0, applied: 0, ignored: 0 };
 let savedSearches = [];
 let state = Object.assign({}, DEFAULT_STATE);
 let currentPage = 1;
 let currentUserKey = 'default';
 let rememberTimer = null;
+let searchTimer = null;
+let requestSeq = 0;
+let activeController = null;
+let facetsLoaded = false;
+let initialized = false;
 
 const searchInput = document.getElementById('search-input');
 const sourceFilter = document.getElementById('source-filter');
@@ -399,6 +443,15 @@ const closeFiltersBtn = document.getElementById('close-filters-btn');
 const applyFiltersBtn = document.getElementById('apply-filters-btn');
 const mobileFilterBadge = document.getElementById('mobile-filter-badge');
 const drawerFilterCount = document.getElementById('drawer-filter-count');
+const resultsFrame = document.getElementById('results-frame');
+const resultsLoading = document.getElementById('results-loading');
+
+const COUNT_IDS = {
+  all: 'count-all',
+  bookmarked: 'count-bookmarked',
+  applied: 'count-applied',
+  ignored: 'count-ignored'
+};
 
 function esc(value){
   return String(value == null ? '' : value).replace(/[&<>"']/g, function(c){
@@ -426,41 +479,64 @@ function emptyState(title, text, iconName){
     '<div class="big">' + esc(title) + '</div><p>' + esc(text || '') + '</p></div>';
 }
 
+function errorState(title, text){
+  return '<div class="empty">' + icon('alert') +
+    '<div class="big">' + esc(title) + '</div><p>' + esc(text || '') + '</p>' +
+    '<button type="button" class="loading-retry" data-retry-jobs>' + icon('reset') + 'Retry</button></div>';
+}
+
+function skeletonRowMarkup(){
+  return '<div class="job-row skeleton-row" aria-hidden="true">' +
+    '<div class="job-top"><div class="sk sk-title"></div><div class="sk sk-source"></div></div>' +
+    '<div class="sk-meta"><span class="sk"></span><span class="sk"></span><span class="sk"></span><span class="sk"></span><span class="sk"></span></div>' +
+    '<div class="sk sk-desc"></div><div class="sk sk-desc short"></div>' +
+    '<div class="sk-bottom"><div class="sk sk-btn"></div><div class="sk-btns"><span class="sk sk-btn"></span><span class="sk sk-btn"></span><span class="sk sk-btn"></span></div></div>' +
+  '</div>';
+}
+
+function renderSkeleton(rows){
+  const count = rows || 5;
+  let html = '';
+  for (let i = 0; i < count; i++) html += skeletonRowMarkup();
+  jobList.innerHTML = html;
+  jobList.setAttribute('aria-busy', 'true');
+}
+
 function optionList(values, order){
   const present = {};
-  values.forEach(function(v){ if (v) present[v] = true; });
+  (values || []).forEach(function(v){ if (v) present[v] = true; });
   const ordered = [];
   order.forEach(function(v){ if (present[v]) { ordered.push(v); delete present[v]; } });
   Object.keys(present).sort().forEach(function(v){ ordered.push(v); });
   return ordered;
 }
 
-function populateFilters(){
-  const sources = Array.from(new Set(JOBS.map(function(j){ return j.source || 'Unknown'; }))).sort(function(a,b){ return a.localeCompare(b); });
-  const sourceValues = sources.slice();
+function populateFilters(facets){
+  const sources = (facets && Array.isArray(facets.sources) ? facets.sources.slice() : []).filter(Boolean).sort(function(a, b){ return a.localeCompare(b); });
   sourceFilter.innerHTML = '<option value="all">All sources</option>' +
-    sourceValues.map(function(s){ return '<option value="' + esc(s) + '">' + esc(s) + '</option>'; }).join('');
+    sources.map(function(s){ return '<option value="' + esc(s) + '">' + esc(s) + '</option>'; }).join('');
 
-  const levels = optionList(JOBS.map(function(j){ return j.job_level; }), LEVEL_ORDER);
+  const levels = optionList(facets && facets.levels ? facets.levels : [], LEVEL_ORDER);
   levelFilter.innerHTML = '<option value="">All levels</option>' +
     levels.map(function(v){ return '<option value="' + esc(v) + '">' + esc(v) + '</option>'; }).join('');
 
-  const types = optionList(JOBS.map(function(j){ return j.job_type; }), TYPE_ORDER);
+  const types = optionList(facets && facets.types ? facets.types : [], TYPE_ORDER);
   typeFilter.innerHTML = '<option value="">All types</option>' +
     types.map(function(v){ return '<option value="' + esc(v) + '">' + esc(v) + '</option>'; }).join('');
 }
 
-function sanitizeState(){
-  const sources = new Set(JOBS.map(function(j){ return j.source || 'Unknown'; }));
-  const levels = new Set(JOBS.map(function(j){ return j.job_level; }));
-  const types = new Set(JOBS.map(function(j){ return j.job_type; }));
+function sanitizeState(facets){
+  const sources = facets ? new Set(facets.sources || []) : null;
+  const levels = facets ? new Set(facets.levels || []) : null;
+  const types = facets ? new Set(facets.types || []) : null;
   if (['all','bookmarked','applied','ignored'].indexOf(state.tab) === -1) state.tab = 'all';
   state.q = String(state.q || '');
   state.location = String(state.location || '');
-  state.source = state.source && state.source !== 'all' && sources.has(state.source) ? state.source : 'all';
+  if (!state.source) state.source = 'all';
+  if (state.source !== 'all' && sources && !sources.has(state.source)) state.source = 'all';
   state.date = DATE_VALUES.indexOf(state.date) !== -1 ? state.date : '';
-  state.level = state.level && levels.has(state.level) ? state.level : '';
-  state.type = state.type && types.has(state.type) ? state.type : '';
+  if (state.level && levels && !levels.has(state.level)) state.level = '';
+  if (state.type && types && !types.has(state.type)) state.type = '';
   state.method = METHOD_VALUES.indexOf(state.method) !== -1 ? state.method : '';
 }
 
@@ -497,7 +573,7 @@ function activeFilterCount(){
 
 function readControls(){
   state.q = searchInput.value;
-  state.source = sourceFilter.value;
+  state.source = sourceFilter.value || 'all';
   state.location = locationFilter.value;
   state.date = dateFilter.value;
   state.level = levelFilter.value;
@@ -518,6 +594,14 @@ function writeControls(){
     tab.classList.toggle('active', active);
     tab.setAttribute('aria-selected', active ? 'true' : 'false');
   });
+  updateActiveFilterBadges();
+}
+
+function updateActiveFilterBadges(){
+  const activeFilters = activeFilterCount();
+  clearBtn.disabled = activeFilters === 0;
+  mobileFilterBadge.hidden = activeFilters === 0;
+  mobileFilterBadge.textContent = activeFilters;
 }
 
 function queryFromState(){
@@ -634,6 +718,60 @@ function renderRemembered(){
   }).join('');
 }
 
+function setCountsLoading(){
+  Object.keys(COUNT_IDS).forEach(function(key){
+    const el = document.getElementById(COUNT_IDS[key]);
+    if (!el) return;
+    el.classList.add('is-loading');
+    el.textContent = '';
+    el.setAttribute('aria-label', 'Loading count');
+  });
+}
+
+function setCounts(counts){
+  if (counts) COUNTS = Object.assign({ all: 0, bookmarked: 0, applied: 0, ignored: 0 }, counts);
+  Object.keys(COUNT_IDS).forEach(function(key){
+    const el = document.getElementById(COUNT_IDS[key]);
+    if (!el) return;
+    el.classList.remove('is-loading');
+    el.textContent = String(COUNTS[key] || 0);
+    el.removeAttribute('aria-label');
+  });
+}
+
+function setCountsUnavailable(){
+  Object.keys(COUNT_IDS).forEach(function(key){
+    const el = document.getElementById(COUNT_IDS[key]);
+    if (!el) return;
+    el.classList.remove('is-loading');
+    el.textContent = '—';
+    el.removeAttribute('aria-label');
+  });
+}
+
+function setFilterSummaryLoading(){
+  filterCount.textContent = 'Loading…';
+  drawerFilterCount.textContent = '…';
+}
+
+function updateFilterSummary(pagination){
+  const total = pagination && typeof pagination.total === 'number' ? pagination.total : 0;
+  filterCount.textContent = total + ' shown';
+  drawerFilterCount.textContent = String(total);
+  updateActiveFilterBadges();
+}
+
+function setResultsLoading(text, visible){
+  if (!resultsLoading) return;
+  if (visible === false || !text){
+    resultsLoading.hidden = true;
+    resultsLoading.textContent = '';
+  } else {
+    resultsLoading.hidden = false;
+    resultsLoading.textContent = text;
+  }
+}
+
 function renderJobs(jobs){
   if (!jobs.length){
     jobList.innerHTML = emptyState('No jobs match your filters', 'Try widening your search, or clear a filter to see more roles.', 'search');
@@ -694,7 +832,9 @@ function paginationPages(current, total){
   return pages;
 }
 
-function renderPagination(total, totalPages){
+function renderPaginationFromServer(pg){
+  pg = pg || PAGINATION;
+  const total = Number(pg.total || 0);
   if (!total){
     paginationEl.hidden = true;
     pageInfoEl.textContent = '';
@@ -702,18 +842,22 @@ function renderPagination(total, totalPages){
     return;
   }
   paginationEl.hidden = false;
-  const start = (currentPage - 1) * PAGE_SIZE + 1;
-  const end = Math.min(total, currentPage * PAGE_SIZE);
+  const current = Number(pg.page || 1);
+  const totalPages = Math.max(1, Number(pg.total_pages || 1));
+  const start = Number(pg.start || ((current - 1) * PAGE_SIZE + 1));
+  const end = Number(pg.end || Math.min(total, current * PAGE_SIZE));
   pageInfoEl.textContent = 'Showing ' + start + '\u2013' + end + ' of ' + total + ' job' + (total === 1 ? '' : 's');
-  let html = '<button type="button" class="page-btn nav" data-page="' + (currentPage - 1) + '"' + (currentPage <= 1 ? ' disabled' : '') + '>Prev</button>';
-  paginationPages(currentPage, totalPages).forEach(function(page){
+  const hasPrev = pg.has_prev !== undefined ? !!pg.has_prev : current > 1;
+  const hasNext = pg.has_next !== undefined ? !!pg.has_next : current < totalPages;
+  let html = '<button type="button" class="page-btn nav" data-page="' + (current - 1) + '"' + (!hasPrev ? ' disabled' : '') + '>Prev</button>';
+  paginationPages(current, totalPages).forEach(function(page){
     if (page === '...'){
       html += '<span class="page-ellipsis" aria-hidden="true">\u2026</span>';
     } else {
-      html += '<button type="button" class="page-btn' + (page === currentPage ? ' active' : '') + '" data-page="' + page + '"' + (page === currentPage ? ' aria-current="page"' : '') + '>' + page + '</button>';
+      html += '<button type="button" class="page-btn' + (page === current ? ' active' : '') + '" data-page="' + page + '"' + (page === current ? ' aria-current="page"' : '') + '>' + page + '</button>';
     }
   });
-  html += '<button type="button" class="page-btn nav" data-page="' + (currentPage + 1) + '"' + (currentPage >= totalPages ? ' disabled' : '') + '>Next</button>';
+  html += '<button type="button" class="page-btn nav" data-page="' + (current + 1) + '"' + (!hasNext ? ' disabled' : '') + '>Next</button>';
   pageControls.innerHTML = html;
 }
 
@@ -729,84 +873,134 @@ function setFiltersDrawer(open){
   }
 }
 
-function jobAgeDays(job){
-  const raw = ((job && job.date_posted) || '').slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
-  const posted = new Date(raw + 'T00:00:00');
-  if (isNaN(posted.getTime())) return null;
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  return Math.round((today - posted) / 86400000);
+function buildJobsParams(includeFacets){
+  const params = new URLSearchParams();
+  params.set('page', String(currentPage));
+  params.set('per_page', String(PAGE_SIZE));
+  if (state.tab && state.tab !== 'all') params.set('tab', state.tab);
+  if (state.q.trim()) params.set('q', state.q.trim());
+  if (state.source && state.source !== 'all') params.set('source', state.source);
+  if (state.location.trim()) params.set('location', state.location.trim());
+  if (state.date) params.set('date', state.date);
+  if (state.level) params.set('level', state.level);
+  if (state.type) params.set('type', state.type);
+  if (state.method) params.set('method', state.method);
+  if (includeFacets || !facetsLoaded) params.set('include_facets', '1');
+  return params;
 }
 
-function matchesDateFilter(job){
-  if (!state.date) return true;
-  const age = jobAgeDays(job);
-  if (age === null) return false;
-  if (state.date === 'older') return age > 30;
-  const cutoff = DATE_DAYS[state.date];
-  return typeof cutoff === 'number' && age <= cutoff;
+async function loadJobs(options){
+  options = options || {};
+  const includeFacets = options.includeFacets === true;
+  const showSkeleton = options.showSkeleton !== false;
+  const seq = ++requestSeq;
+  if (activeController) activeController.abort();
+  const controller = new AbortController();
+  activeController = controller;
+
+  updateActiveFilterBadges();
+  if (showSkeleton){
+    resultsFrame.setAttribute('aria-busy', 'true');
+    setResultsLoading('Loading jobs…', true);
+    renderSkeleton(options.skeletonRows || 5);
+    paginationEl.hidden = true;
+    setFilterSummaryLoading();
+    if (!facetsLoaded) setCountsLoading();
+  } else {
+    jobList.classList.add('is-refreshing');
+    resultsFrame.setAttribute('aria-busy', 'true');
+    setResultsLoading('Updating…', true);
+  }
+
+  try {
+    const resp = await fetch(API_BASE + '/api/jobs?' + buildJobsParams(includeFacets).toString(), {
+      credentials: 'same-origin',
+      headers: { 'Accept': 'application/json' },
+      signal: controller.signal,
+      cache: 'no-store'
+    });
+    if (seq !== requestSeq) return false;
+    if (resp.status === 401){ window.location.href = '/login'; return false; }
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const data = await resp.json();
+    if (seq !== requestSeq) return false;
+    if (!data || !Array.isArray(data.jobs)) throw new Error('Unexpected response');
+    JOBS = data.jobs;
+    PAGINATION = Object.assign({}, PAGINATION, data.pagination || {});
+    currentPage = Number(PAGINATION.page || 1);
+    if (data.facets){
+      facetsLoaded = true;
+      populateFilters(data.facets);
+      sanitizeState(data.facets);
+      writeControls();
+    }
+    if (data.counts) setCounts(data.counts);
+    renderJobs(JOBS);
+    renderPaginationFromServer(PAGINATION);
+    updateFilterSummary(PAGINATION);
+    if (PAGINATION.total > 0){
+      setResultsLoading('Showing ' + PAGINATION.start + '\u2013' + PAGINATION.end + ' of ' + PAGINATION.total, true);
+    } else {
+      setResultsLoading('', false);
+    }
+    if (options.persist !== false) persistState();
+    if (options.remember !== false) rememberCurrentQuery();
+    return true;
+  } catch (err) {
+    if (err && err.name === 'AbortError') return false;
+    if (seq !== requestSeq) return false;
+    if (showSkeleton || !JOBS.length){
+      jobList.innerHTML = errorState('Could not load jobs', 'Check your connection and try again.');
+      paginationEl.hidden = true;
+      jobList.removeAttribute('aria-busy');
+    }
+    if (!facetsLoaded){ setCountsUnavailable(); filterCount.textContent = '—'; drawerFilterCount.textContent = '—'; }
+    setResultsLoading('Could not load jobs', true);
+    return false;
+  } finally {
+    if (seq === requestSeq){
+      activeController = null;
+      jobList.classList.remove('is-refreshing');
+      jobList.removeAttribute('aria-busy');
+      resultsFrame.removeAttribute('aria-busy');
+    }
+  }
 }
 
 function applyFilters(options){
   options = options || {};
   if (options.read !== false) readControls();
-  sanitizeState();
-  const search = state.q.trim().toLowerCase();
-  const location = state.location.trim().toLowerCase();
-  const filtered = JOBS.filter(function(j){
-    const text = [j.title, j.company, j.description, j.location, j.source, j.job_level, j.job_type, methodLabelForJob(j)].join(' ').toLowerCase();
-    if (search && text.indexOf(search) === -1) return false;
-    if (state.source !== 'all' && j.source !== state.source) return false;
-    if (location && (j.location || '').toLowerCase().indexOf(location) === -1) return false;
-    if (state.level && j.job_level !== state.level) return false;
-    if (state.type && j.job_type !== state.type) return false;
-    if (state.date && !matchesDateFilter(j)) return false;
-    if (state.method){
-      const jobMethod = methodForJob(j);
-      if (state.method === 'email' && jobMethod !== 'email' && jobMethod !== 'mixed') return false;
-      if (state.method === 'form' && jobMethod !== 'form' && jobMethod !== 'mixed') return false;
-      if (state.method !== 'email' && state.method !== 'form' && jobMethod !== state.method) return false;
-    }
-    const s = j.status || '';
-    if (state.tab === 'bookmarked' && s !== 'bookmarked') return false;
-    if (state.tab === 'applied' && s !== 'applied') return false;
-    if (state.tab === 'ignored' && s !== 'ignored') return false;
-    if (state.tab === 'all' && s) return false;
-    return true;
+  if (options.keepPage !== true) currentPage = 1;
+  if (options.sanitize !== false) sanitizeState();
+  if (options.write !== false) writeControls();
+  return loadJobs({
+    includeFacets: options.includeFacets === true,
+    showSkeleton: options.showSkeleton !== false,
+    persist: options.persist !== false,
+    remember: options.remember !== false
   });
+}
 
-  let allC = 0, bmC = 0, appC = 0, ignC = 0;
-  JOBS.forEach(function(j){
-    const s = j.status || '';
-    if (!s) allC++; else if (s === 'bookmarked') bmC++; else if (s === 'applied') appC++; else if (s === 'ignored') ignC++;
-  });
-  document.getElementById('count-all').textContent = allC;
-  document.getElementById('count-bookmarked').textContent = bmC;
-  document.getElementById('count-applied').textContent = appC;
-  document.getElementById('count-ignored').textContent = ignC;
-  filterCount.textContent = filtered.length + ' shown';
-  const activeFilters = activeFilterCount();
-  clearBtn.disabled = activeFilters === 0;
-  mobileFilterBadge.hidden = activeFilters === 0;
-  mobileFilterBadge.textContent = activeFilters;
-  drawerFilterCount.textContent = filtered.length;
-  tabBar.querySelectorAll('.tab').forEach(function(tab){
-    const active = tab.dataset.tab === state.tab;
-    tab.classList.toggle('active', active);
-    tab.setAttribute('aria-selected', active ? 'true' : 'false');
-  });
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  if (options.keepPage) currentPage = Math.min(Math.max(1, currentPage), totalPages);
-  else currentPage = 1;
-  const pageStart = (currentPage - 1) * PAGE_SIZE;
-  renderJobs(filtered.slice(pageStart, pageStart + PAGE_SIZE));
-  renderPagination(filtered.length, totalPages);
-  if (options.persist !== false) persistState();
-  if (options.remember !== false) rememberCurrentQuery();
+function queueFilterReload(){
+  if (!initialized) return;
+  readControls();
+  currentPage = 1;
+  updateActiveFilterBadges();
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(function(){ loadJobs({ persist: true }); }, 280);
+}
+
+function queueFilterReloadNow(){
+  if (!initialized) return;
+  readControls();
+  currentPage = 1;
+  updateActiveFilterBadges();
+  clearTimeout(searchTimer);
+  loadJobs({ persist: true });
 }
 
 clearBtn.addEventListener('click', function(){
+  if (!initialized) return;
   state.q = '';
   state.source = 'all';
   state.location = '';
@@ -815,23 +1009,26 @@ clearBtn.addEventListener('click', function(){
   state.type = '';
   state.method = '';
   writeControls();
-  applyFilters({ read: false, remember: false });
+  currentPage = 1;
+  loadJobs({ persist: true, remember: false });
 });
 
 tabBar.addEventListener('click', function(e){
   const tab = e.target.closest('.tab');
-  if (!tab) return;
+  if (!tab || !initialized) return;
   state.tab = tab.dataset.tab;
-  applyFilters();
+  writeControls();
+  currentPage = 1;
+  loadJobs({ persist: true });
 });
 
 pageControls.addEventListener('click', function(e){
   const btn = e.target.closest('button[data-page]');
-  if (!btn || btn.disabled) return;
+  if (!btn || btn.disabled || !initialized) return;
   const nextPage = parseInt(btn.dataset.page, 10);
   if (!nextPage || nextPage === currentPage) return;
   currentPage = nextPage;
-  applyFilters({ read: false, keepPage: true, persist: false, remember: false });
+  loadJobs({ persist: false, remember: false });
   const results = document.getElementById('results-frame');
   if (results && results.scrollIntoView) results.scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
@@ -840,8 +1037,12 @@ openFiltersBtn.addEventListener('click', function(){ setFiltersDrawer(true); });
 closeFiltersBtn.addEventListener('click', function(){ setFiltersDrawer(false); });
 filtersBackdrop.addEventListener('click', function(){ setFiltersDrawer(false); });
 applyFiltersBtn.addEventListener('click', function(){
-  applyFilters();
+  clearTimeout(searchTimer);
+  readControls();
+  currentPage = 1;
+  updateActiveFilterBadges();
   setFiltersDrawer(false);
+  if (initialized) loadJobs({ persist: true });
   const results = document.getElementById('results-frame');
   if (results && results.scrollIntoView) results.scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
@@ -852,13 +1053,14 @@ window.addEventListener('resize', function(){
   if (!window.matchMedia('(max-width:700px)').matches && filtersPanel.classList.contains('open')) setFiltersDrawer(false);
 });
 
-searchInput.addEventListener('input', function(){ applyFilters(); });
-sourceFilter.addEventListener('change', function(){ applyFilters(); });
-locationFilter.addEventListener('input', function(){ applyFilters(); });
-dateFilter.addEventListener('change', function(){ applyFilters(); });
-levelFilter.addEventListener('change', function(){ applyFilters(); });
-typeFilter.addEventListener('change', function(){ applyFilters(); });
-methodFilter.addEventListener('change', function(){ applyFilters(); });
+searchInput.addEventListener('input', queueFilterReload);
+locationFilter.addEventListener('input', queueFilterReload);
+searchInput.addEventListener('keydown', function(e){
+  if (e.key === 'Enter'){ e.preventDefault(); queueFilterReloadNow(); }
+});
+[sourceFilter, dateFilter, levelFilter, typeFilter, methodFilter].forEach(function(el){
+  el.addEventListener('change', queueFilterReloadNow);
+});
 
 rememberedList.addEventListener('click', async function(e){
   const applyBtn = e.target.closest('.rem-apply');
@@ -869,7 +1071,8 @@ rememberedList.addEventListener('click', async function(e){
     state = stateFromQuery(saved.query);
     sanitizeState();
     writeControls();
-    applyFilters({ read: false, remember: false });
+    currentPage = 1;
+    if (initialized) loadJobs({ persist: true, remember: false });
     upsertSaved(saved);
     window.scrollTo({ top: 0, behavior: 'smooth' });
     return;
@@ -895,7 +1098,20 @@ rememberedList.addEventListener('click', async function(e){
   }
 });
 
+function adjustLocalCounts(prevStatus, nextStatus){
+  const prevKey = prevStatus || 'all';
+  const nextKey = nextStatus || 'all';
+  if (COUNTS[prevKey] !== undefined) COUNTS[prevKey] = Math.max(0, COUNTS[prevKey] - 1);
+  if (COUNTS[nextKey] !== undefined) COUNTS[nextKey] = COUNTS[nextKey] + 1;
+  setCounts(COUNTS);
+}
+
 jobList.addEventListener('click', async function(e){
+  const retry = e.target.closest('[data-retry-jobs]');
+  if (retry){
+    loadJobs({ includeFacets: !facetsLoaded, showSkeleton: true });
+    return;
+  }
   const btn = e.target.closest('.toggle-btn');
   if (!btn){
     if (e.target.closest('a, button')) return;
@@ -917,7 +1133,8 @@ jobList.addEventListener('click', async function(e){
   } else {
     job.status = wasOn ? null : 'ignored';
   }
-  applyFilters({ remember: false, keepPage: true });
+  adjustLocalCounts(prevStatus, job.status);
+  renderJobs(JOBS);
   try {
     const resp = await fetch(API_BASE + '/api/status', {
       method: 'POST',
@@ -930,53 +1147,15 @@ jobList.addEventListener('click', async function(e){
       return;
     }
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    if (initialized) loadJobs({ showSkeleton: false, persist: true, remember: false });
   } catch (err) {
+    adjustLocalCounts(job.status, prevStatus);
     job.status = prevStatus;
-    applyFilters({ remember: false, keepPage: true });
+    renderJobs(JOBS);
   }
 });
 
-async function init(){
-  let meResp;
-  try {
-    meResp = await fetch(API_BASE + '/api/auth/me', {
-      credentials: 'same-origin',
-      headers: { 'Accept': 'application/json' }
-    });
-  } catch (e){
-    jobList.innerHTML = emptyState('API unavailable', 'Start the API server: python api.py --port 9090', 'alert');
-    return;
-  }
-  if (!meResp.ok){
-    window.location.href = '/login';
-    return;
-  }
-  let me = null;
-  try { me = await meResp.json(); } catch (_) { window.location.href = '/login'; return; }
-  const user = (me && me.user) || {};
-  currentUserKey = String(user.email || user.id || 'default').toLowerCase();
-  document.getElementById('account-name').textContent = user.name || user.email || '';
-
-  let jobsResp;
-  try {
-    jobsResp = await fetch(API_BASE + '/api/jobs', { credentials: 'same-origin', headers: { 'Accept': 'application/json' } });
-    if (jobsResp.status === 401){ window.location.href = '/login'; return; }
-    if (!jobsResp.ok) throw new Error('HTTP ' + jobsResp.status);
-    JOBS = await jobsResp.json();
-  } catch (e){
-    jobList.innerHTML = emptyState('API unavailable', 'Start the API server: python api.py --port 9090', 'alert');
-    return;
-  }
-
-  populateFilters();
-
-  const fromUrl = suggestedQueryFromParams();
-  const initial = fromUrl || storedState() || Object.assign({}, DEFAULT_STATE);
-  state = stateFromQuery(initial);
-  sanitizeState();
-  writeControls();
-  applyFilters({ read: false, remember: false, persist: true });
-
+async function loadSavedSearches(){
   try {
     const resp = await fetch(API_BASE + '/api/saved-searches', {
       credentials: 'same-origin',
@@ -990,6 +1169,48 @@ async function init(){
   } catch (_) {}
 }
 
+function showFatalError(title, text){
+  jobList.innerHTML = errorState(title, text);
+  jobList.removeAttribute('aria-busy');
+  resultsFrame.removeAttribute('aria-busy');
+  setResultsLoading(title, true);
+  setCountsUnavailable();
+  filterCount.textContent = '—';
+  drawerFilterCount.textContent = '—';
+}
+
+async function init(){
+  let meResp;
+  try {
+    meResp = await fetch(API_BASE + '/api/auth/me', {
+      credentials: 'same-origin',
+      headers: { 'Accept': 'application/json' }
+    });
+  } catch (e){
+    showFatalError('API unavailable', 'Check your connection and try again.');
+    return;
+  }
+  if (!meResp.ok){
+    window.location.href = '/login';
+    return;
+  }
+  let me = null;
+  try { me = await meResp.json(); } catch (_) { window.location.href = '/login'; return; }
+  const user = (me && me.user) || {};
+  currentUserKey = String(user.email || user.id || 'default').toLowerCase();
+  document.getElementById('account-name').textContent = user.name || user.email || '';
+
+  const fromUrl = suggestedQueryFromParams();
+  const initial = fromUrl || storedState() || Object.assign({}, DEFAULT_STATE);
+  state = stateFromQuery(initial);
+  sanitizeState();
+  writeControls();
+  initialized = true;
+  const jobsPromise = loadJobs({ includeFacets: true, showSkeleton: true, persist: true, remember: false });
+  const savedPromise = loadSavedSearches();
+  await Promise.all([jobsPromise, savedPromise]);
+}
+
 document.getElementById('logout-btn').addEventListener('click', async function(){
   const btn = document.getElementById('logout-btn');
   btn.disabled = true;
@@ -1000,6 +1221,7 @@ document.getElementById('logout-btn').addEventListener('click', async function()
 });
 
 init();
+
 </script>
 </body>
 </html>
