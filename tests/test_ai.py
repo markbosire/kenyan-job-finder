@@ -1706,3 +1706,133 @@ def test_docx_download_requires_owner_and_auth(client, mock_ai, db_path):
     assert register(client, email="other@example.com").status_code == 201
     assert client.get(docx_url).status_code in (403, 404)
     assert client.get(f"/api/jobs/artifacts/{doc_id}/missing.docx").status_code == 404
+
+
+def test_ai_prompt_curates_cv_to_target_job_without_twisting_dates():
+    candidate = build_candidate_profile({
+        **TEST_PROFILE,
+        "full_name": "Grace Mumbua Mutua",
+        "headline": "International Relations & Diplomacy Graduate | Policy Research | ESG Reporting",
+        "summary": "Policy researcher focused on governance and ESG.",
+        "skills": ["Policy Analysis", "Research and Documentation", "ESG Reporting"],
+        "experiences": [{
+            "job_title": "Research Intern",
+            "company": "Suvira Africa",
+            "location": "Nairobi, Kenya",
+            "start_date": "2026-08",
+            "end_date": "",
+            "is_current": True,
+            "description": (
+                "Supporting flagship research on barriers to business formalisation "
+                "and policy incentives; conducting desk research and data analysis; "
+                "presenting findings and coordinating volunteers."
+            ),
+        }],
+    }, email="grace@example.com")
+    job = job_dict(
+        "https://example.com/jobs/sales-associate",
+        title="Sales Associate",
+        company="Adept Systems",
+        description="Retail sales associate: customer service, sales targets, market research.",
+    )
+    system = ai.build_messages(job, candidate)[0]["content"]
+    user = ai.build_messages(job, candidate)[1]["content"]
+
+    assert "ATS" in system and "tailored" in system
+    assert "Sales Associate" in user
+    assert "Suvira Africa" in user
+    # Facts and employment dates must stay fixed; years must not be inflated.
+    assert "MUST NOT invent" in user
+    assert "MUST NEVER twist" in user
+    assert "years of experience" in user
+    assert "Keep every role's dates" in user
+    assert "keep each real title, company, location and dates EXACTLY" in user
+    # Summary, headline, skills and bullets must be curated from the posting.
+    assert "CURATION IS EXPECTED" in user
+    assert "tailor the CV aggressively to the target job title" in user
+    assert "business formalisation" in user
+    assert "market research, business analysis" in user
+    assert "do not copy them verbatim" in user
+    assert "not policy research" in user
+    assert "brief or truncated" in user
+    assert "job title/posting keywords" in user
+    assert "mirror the job title, responsibilities and keywords" in user
+    assert '"headline": "3-8 word target-job-aligned professional headline"' in user
+    assert '"ats_keywords":' in user
+
+
+def test_generate_uses_target_job_headline_not_saved_profile_headline(
+    client, db_path, monkeypatch
+):
+    tailored = copy.deepcopy(SAMPLE_PAYLOAD)
+    tailored["cv"]["headline"] = "Market Research & Business Development Professional"
+    tailored["cv"]["summary"] = (
+        "Market research and business development professional with experience "
+        "turning business formalisation and policy research into stakeholder insights."
+    )
+    tailored["cv"]["skills"] = [
+        "Market Research: Business Analysis, Data Collection, Insight Reporting",
+        "Engagement: Stakeholder Communication, Coordination, Presentation",
+    ]
+    tailored["cv"]["experience"][0]["bullets"] = [
+        "Led market and business research on formalisation barriers and policy incentives."
+    ]
+
+    calls = []
+
+    def fake_post(url, headers=None, timeout=None, **kwargs):
+        calls.append(kwargs.get("json") or {})
+        return FakeResponse(
+            200,
+            chat_envelope(
+                fenced_payload(tailored),
+                usage={"prompt_tokens": 900, "completion_tokens": 400, "total_tokens": 1300},
+            ),
+        )
+
+    monkeypatch.setattr(ai.requests, "post", fake_post)
+    assert register(client, email="headline@example.com").status_code == 201
+    url = "https://example.com/jobs/sales-headline-1"
+    insert_job(
+        db_path, url, title="Sales Associate", company="Adept Systems",
+        description="Retail sales, customer service and market research.",
+    )
+    resp = client.post("/api/jobs/generate", json={"url": url})
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    data = resp.get_json()
+    cv_lines = data["cv"]["text"].splitlines()
+    assert cv_lines[0] == "AMINA APPLICANT"
+    assert cv_lines[1] == "Market Research & Business Development Professional"
+    assert "Software Engineer" != cv_lines[1]
+
+    conn = sqlite3.connect(db_path)
+    stored = conn.execute(
+        "SELECT cv_text, cover_letter_text FROM generated_documents WHERE job_url = ?",
+        (url,),
+    ).fetchone()
+    conn.close()
+    assert stored is not None
+    assert stored[0].splitlines()[1] == "Market Research & Business Development Professional"
+    assert stored[1].splitlines()[1] == "Market Research & Business Development Professional"
+    assert "Mar 2023 - Present" in stored[0]
+    assert len(calls) == 1
+    prompt = calls[0]["messages"][1]["content"]
+    assert "Sales Associate" in prompt
+    assert "MUST NEVER twist" in prompt
+
+
+def test_prompt_version_change_invalidates_cached_cv(client, mock_ai, db_path, monkeypatch):
+    assert register(client, email="version@example.com").status_code == 201
+    url = "https://example.com/jobs/version-1"
+    insert_job(db_path, url, title="Software Engineer", company="Acme Kenya")
+    first = client.post("/api/jobs/generate", json={"url": url})
+    assert first.status_code == 200 and first.get_json()["cached"] is False
+    second = client.post("/api/jobs/generate", json={"url": url})
+    assert second.status_code == 200 and second.get_json()["cached"] is True
+    assert len(mock_ai) == 1
+
+    monkeypatch.setattr(ai, "PROMPT_VERSION", "test-next-prompt-version")
+    third = client.post("/api/jobs/generate", json={"url": url})
+    assert third.status_code == 200, third.get_data(as_text=True)
+    assert third.get_json()["cached"] is False
+    assert len(mock_ai) == 2

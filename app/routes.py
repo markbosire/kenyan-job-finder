@@ -18,10 +18,7 @@ from flask import (
 from flask_login import current_user, login_required
 
 from . import ai, cv
-from .candidate_profile import (
-    candidate_profile_fingerprint,
-    load_candidate_profile,
-)
+from .candidate_profile import load_candidate_profile
 from .classification import JOB_TYPE_OPTIONS, classify_job_for_profile
 from .application_method import (
     application_method_label,
@@ -593,7 +590,7 @@ def job_detail():
     candidate_profile = load_candidate_profile(
         current_app.config["DATABASE"], current_user.id
     )
-    if doc is not None and doc["profile_fingerprint"] != candidate_profile_fingerprint(
+    if doc is not None and doc["profile_fingerprint"] != ai.generation_fingerprint(
             candidate_profile):
         doc = None
 

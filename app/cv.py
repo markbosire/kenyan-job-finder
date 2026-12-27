@@ -345,7 +345,9 @@ def normalize_cv_data(raw):
     certifications = _normalize_certifications(
         _first(raw, ("certifications", "certificates", "credentials"), [])
     )
+    headline = _text(_first(raw, ("headline", "professional_headline", "target_headline")))
     return {
+        "headline": headline,
         "summary": summary,
         "skills": skills,
         "experience": experience,
@@ -377,8 +379,9 @@ def build_cv_text(cv_data, profile=None):
     data = normalize_cv_data(cv_data)
     lines = []
     lines.append(_text(profile.get("full_name")).upper())
-    if _text(profile.get("headline")):
-        lines.append(_text(profile.get("headline")))
+    headline = _text(data.get("headline")) or _text(profile.get("headline"))
+    if headline:
+        lines.append(headline)
     contact = _profile_contact(profile)
     if contact:
         lines.append(contact)
@@ -447,7 +450,8 @@ def build_cv_text(cv_data, profile=None):
     return sanitize_text("\n".join(lines).strip() + "\n")
 
 
-def build_cover_letter_text(cover_letter, job=None, profile=None, date_text=None):
+def build_cover_letter_text(cover_letter, job=None, profile=None, date_text=None,
+                            headline=""):
     """Return the plain-text cover letter as rendered in the PDF."""
     job = job or {}
     profile = profile or {}
@@ -457,7 +461,7 @@ def build_cover_letter_text(cover_letter, job=None, profile=None, date_text=None
 
     lines = [
         _text(profile.get("full_name")),
-        _text(profile.get("headline")),
+        _text(headline) or _text(profile.get("headline")),
         _profile_contact(profile),
         "",
         date_text,
@@ -520,12 +524,12 @@ def _section_heading(pdf, title):
     pdf.ln(0.5)
 
 
-def _render_cv_header(pdf, profile):
+def _render_cv_header(pdf, profile, headline=""):
     pdf.set_font("Helvetica", "B", 20)
     pdf.multi_cell(
         0, 9, sanitize_text(_text(profile.get("full_name"))), new_x="LMARGIN", new_y="NEXT"
     )
-    headline = _text(profile.get("headline"))
+    headline = _text(headline) or _text(profile.get("headline"))
     if headline:
         pdf.set_font("Helvetica", "", 11.5)
         pdf.multi_cell(0, 5.5, sanitize_text(headline), new_x="LMARGIN", new_y="NEXT")
@@ -544,7 +548,7 @@ def render_cv_pdf(cv_data, output_path, profile=None):
         _text(profile.get("full_name")),
     )
     pdf.add_page()
-    _render_cv_header(pdf, profile)
+    _render_cv_header(pdf, profile, headline=_text(data.get("headline")))
 
     _section_heading(pdf, "Summary")
     _paragraph(pdf, data["summary"], size=10.0)
@@ -615,7 +619,8 @@ def render_cv_pdf(cv_data, output_path, profile=None):
 
 
 def render_cover_letter_pdf(
-    cover_letter, output_path, job=None, profile=None, date_text=None
+    cover_letter, output_path, job=None, profile=None, date_text=None,
+    headline=""
 ):
     """Render the cover letter body to an ATS-friendly PDF."""
     job = job or {}
@@ -634,10 +639,10 @@ def render_cover_letter_pdf(
     pdf.multi_cell(
         0, 7.5, sanitize_text(_text(profile.get("full_name"))), new_x="LMARGIN", new_y="NEXT"
     )
-    headline = _text(profile.get("headline"))
-    if headline:
+    header_headline = _text(headline) or _text(profile.get("headline"))
+    if header_headline:
         pdf.set_font("Helvetica", "", 10.5)
-        pdf.multi_cell(0, 5.2, sanitize_text(headline), new_x="LMARGIN", new_y="NEXT")
+        pdf.multi_cell(0, 5.2, sanitize_text(header_headline), new_x="LMARGIN", new_y="NEXT")
     contact = _profile_contact(profile)
     if contact:
         pdf.set_font("Helvetica", "", 9.5)
