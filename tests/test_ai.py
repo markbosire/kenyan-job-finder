@@ -1752,11 +1752,12 @@ def test_ai_prompt_curates_cv_to_target_job_without_twisting_dates():
     assert "tailor the CV aggressively to the target job title" in user
     assert "business formalisation" in user
     assert "market research, business analysis" in user
-    assert "do not copy them verbatim" in user
+    assert "never copy them verbatim" in user
     assert "not policy research" in user
     assert "brief or truncated" in user
     assert "job title/posting keywords" in user
-    assert "mirror the job title, responsibilities and keywords" in user
+    assert "Rewrite bullets using target" in user
+    assert "preserve concrete duties" in user
     assert '"headline": "3-8 word target-job-aligned professional headline"' in user
     assert '"ats_keywords":' in user
 
