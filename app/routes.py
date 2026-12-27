@@ -494,7 +494,7 @@ def set_status():
     if not raw_url:
         return jsonify({"error": "Missing url"}), 400
 
-    if status is not None and status not in ("applied", "ignored"):
+    if status is not None and status not in ("applied", "bookmarked", "ignored"):
         return jsonify({"error": f"Invalid status: {status}"}), 400
 
     conn = get_db(current_app.config["DATABASE"])

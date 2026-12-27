@@ -55,6 +55,7 @@
   .tab:hover{background:#F4F6F8;color:var(--ink);}
   .tab:focus-visible{outline:2px solid var(--green);outline-offset:-2px;}
   .tab .n{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:20px;padding:0 6px;border-radius:10px;font-size:11px;background:#EBEFEC;color:var(--ink-soft);}
+  .tab[data-tab="bookmarked"] .n{background:var(--green-soft);color:var(--green);}
   .tab[data-tab="applied"] .n{background:var(--green-soft);color:var(--green);}
   .tab[data-tab="ignored"] .n{background:#EBEFEC;color:var(--ink-soft);}
   .tab.active{color:var(--green);background:var(--green-soft);}
@@ -131,6 +132,7 @@
   .status-group .toggle-btn:last-child{border-radius:0 5px 5px 0;margin-left:-1px;}
   .toggle-btn:hover{border-color:var(--ink);color:var(--ink);background:#F4F6F8;}
   .toggle-btn:focus-visible{outline:2px solid var(--green);outline-offset:2px;z-index:1;}
+  .status-group .bookmark-btn.on{background:var(--green-soft);border-color:var(--green);color:var(--green);}
   .status-group .applied-btn.on{background:var(--green);border-color:var(--green);color:#fff;}
   .status-group .ignore-btn.on{background:var(--slate);border-color:var(--slate);color:#fff;}
   .empty{display:flex;flex-direction:column;align-items:center;text-align:center;padding:64px 20px;font-family:'IBM Plex Sans',sans-serif;color:var(--ink-soft);}
@@ -186,6 +188,7 @@
   <symbol id="i-filter" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4-2v-4z"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></symbol>
+  <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></symbol>
   <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 22 12a17 17 0 0 1-2.2 3M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 4.4-1M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></symbol>
   <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol>
@@ -221,6 +224,7 @@
     <div class="frame-head"><svg class="ic" aria-hidden="true"><use href="#i-kanban"/></svg>Job tracker — application pipeline</div>
     <div class="tabs" id="tab-bar" role="tablist" aria-label="Job status">
       <button type="button" class="tab active" data-tab="all" role="tab" aria-selected="true"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg>All Jobs <span class="n" id="count-all">0</span></button>
+      <button type="button" class="tab" data-tab="bookmarked" role="tab" aria-selected="false"><svg class="ic" aria-hidden="true"><use href="#i-bookmark"/></svg>Bookmarked Jobs <span class="n" id="count-bookmarked">0</span></button>
       <button type="button" class="tab" data-tab="applied" role="tab" aria-selected="false"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>Applied Jobs <span class="n" id="count-applied">0</span></button>
       <button type="button" class="tab" data-tab="ignored" role="tab" aria-selected="false"><svg class="ic" aria-hidden="true"><use href="#i-eye-off"/></svg>Ignored Jobs <span class="n" id="count-ignored">0</span></button>
     </div>
@@ -284,7 +288,7 @@
 const API_BASE = '';
 const PAGE_SIZE = 10;
 const LEVEL_ORDER = ['Internship','Entry level','Junior','Mid level','Senior','Lead / Principal','Manager','Director / Executive'];
-const TYPE_ORDER = ['Research & Policy','Politics & Elections','Programme Management','International Relations','Monitoring & Evaluation','ESG & Sustainability','Climate & Environment','Communications & Advocacy','Marketing & Social Media','Governance & Compliance','Security & Intelligence','Humanitarian & Refugee','Gender & Inclusion','Development & Trade','Sales & Business Development','Customer Service & Success','Operations & Admin','Backend','Frontend','Full Stack','Mobile','DevOps / Cloud','Data','AI / ML','QA / Testing','Security','IT Support','Design / UX','Product / Project','Software Engineering','Other'];
+const TYPE_ORDER = ['Research & Policy','Politics & Elections','Programme Management','International Relations','Monitoring & Evaluation','ESG & Sustainability','Climate & Environment','Communications & Advocacy','Marketing & Social Media','Governance & Compliance','Security & Intelligence','Humanitarian & Refugee','Gender & Inclusion','Development & Trade','Sales & Business Development','Customer Service & Success','Administrative & Office Support','Records & Information Management','HR, Procurement & Logistics','Operations & Admin','Backend','Frontend','Full Stack','Mobile','DevOps / Cloud','Data','AI / ML','QA / Testing','Security','IT Support','Design / UX','Product / Project','Software Engineering','Other'];
 const DEFAULT_STATE = { tab: 'all', q: '', source: 'all', location: '', level: '', type: '', method: '' };
 const METHOD_VALUES = ['email', 'form', 'mixed', 'unknown'];
 const METHOD_LABELS = { email: 'Email CV', form: 'Online form', mixed: 'Email or online', unknown: 'Not specified' };
@@ -363,7 +367,7 @@ function sanitizeState(){
   const sources = new Set(JOBS.map(function(j){ return j.source || 'Unknown'; }));
   const levels = new Set(JOBS.map(function(j){ return j.job_level; }));
   const types = new Set(JOBS.map(function(j){ return j.job_type; }));
-  if (['all','applied','ignored'].indexOf(state.tab) === -1) state.tab = 'all';
+  if (['all','bookmarked','applied','ignored'].indexOf(state.tab) === -1) state.tab = 'all';
   state.q = String(state.q || '');
   state.location = String(state.location || '');
   state.source = state.source && state.source !== 'all' && sources.has(state.source) ? state.source : 'all';
@@ -429,7 +433,7 @@ function queryFromState(){
 function stateFromQuery(query){
   const next = Object.assign({}, DEFAULT_STATE);
   query = query || {};
-  if (['all','applied','ignored'].indexOf(query.tab) !== -1) next.tab = query.tab;
+  if (['all','bookmarked','applied','ignored'].indexOf(query.tab) !== -1) next.tab = query.tab;
   ['q','source','location','level','type','method'].forEach(function(key){
     if (typeof query[key] === 'string') next[key] = query[key];
   });
@@ -534,6 +538,7 @@ function renderJobs(jobs){
   jobList.innerHTML = jobs.map(function(j){
     const date = (j.date_posted || '').slice(0, 10);
     const desc = esc((j.description || '').slice(0, 300));
+    const bookmarkedOn = j.status === 'bookmarked';
     const appliedOn = j.status === 'applied';
     const ignoredOn = j.status === 'ignored';
     const encodedUrl = esc(encodeURIComponent(j.url || ''));
@@ -563,7 +568,8 @@ function renderJobs(jobs){
       (desc ? '<div class="job-desc">' + desc + '</div>' : '') +
       '<div class="job-bottom">' +
         '<div class="job-actions">' + moreDetailsHtml + '</div>' +
-        '<div class="status-group" role="group" aria-label="Application status">' +
+        '<div class="status-group" role="group" aria-label="Job status">' +
+          '<button type="button" class="toggle-btn bookmark-btn' + (bookmarkedOn ? ' on' : '') + '" aria-pressed="' + bookmarkedOn + '" data-url="' + encodedUrl + '">' + icon('bookmark') + 'Bookmark</button>' +
           '<button type="button" class="toggle-btn applied-btn' + (appliedOn ? ' on' : '') + '" aria-pressed="' + appliedOn + '" data-url="' + encodedUrl + '">' + icon('check') + 'Applied</button>' +
           '<button type="button" class="toggle-btn ignore-btn' + (ignoredOn ? ' on' : '') + '" aria-pressed="' + ignoredOn + '" data-url="' + encodedUrl + '">' + icon('eye-off') + 'Ignore</button>' +
         '</div>' +
@@ -592,18 +598,20 @@ function applyFilters(options){
       if (state.method !== 'email' && state.method !== 'form' && jobMethod !== state.method) return false;
     }
     const s = j.status || '';
+    if (state.tab === 'bookmarked' && s !== 'bookmarked') return false;
     if (state.tab === 'applied' && s !== 'applied') return false;
     if (state.tab === 'ignored' && s !== 'ignored') return false;
     if (state.tab === 'all' && s) return false;
     return true;
   });
 
-  let allC = 0, appC = 0, ignC = 0;
+  let allC = 0, bmC = 0, appC = 0, ignC = 0;
   JOBS.forEach(function(j){
     const s = j.status || '';
-    if (!s) allC++; else if (s === 'applied') appC++; else if (s === 'ignored') ignC++;
+    if (!s) allC++; else if (s === 'bookmarked') bmC++; else if (s === 'applied') appC++; else if (s === 'ignored') ignC++;
   });
   document.getElementById('count-all').textContent = allC;
+  document.getElementById('count-bookmarked').textContent = bmC;
   document.getElementById('count-applied').textContent = appC;
   document.getElementById('count-ignored').textContent = ignC;
   filterCount.textContent = filtered.length + ' shown';
@@ -690,9 +698,12 @@ jobList.addEventListener('click', async function(e){
   const job = JOBS.find(function(j){ return j.url === url; });
   if (!job) return;
   const prevStatus = job.status || null;
+  const isBookmarked = btn.classList.contains('bookmark-btn');
   const isApplied = btn.classList.contains('applied-btn');
   const wasOn = btn.classList.contains('on');
-  if (isApplied){
+  if (isBookmarked){
+    job.status = wasOn ? null : 'bookmarked';
+  } else if (isApplied){
     job.status = wasOn ? null : 'applied';
   } else {
     job.status = wasOn ? null : 'ignored';

@@ -67,7 +67,7 @@ DEFAULT_MAX_OUTPUT_TOKENS = 4096
 DEFAULT_TEMPERATURE = 0.4
 DEFAULT_AI_DAILY_LIMIT_PER_USER = 250
 # Bump when the prompt/CV curation rules change so old cached kits regenerate.
-PROMPT_VERSION = "2026-12-27.ats-tailor-2"
+PROMPT_VERSION = "2026-12-27.ats-tailor-3"
 DEFAULT_TIMEOUT = 60
 # Reasoning Gemini models (Gemini 4 / Helium / 3.x Flash) default to high
 # thinking, which took ~89s for one full CV+cover+email JSON response.
@@ -442,12 +442,13 @@ TASK:
      profile experience (e.g. business formalisation research, policy incentives,
      data analysis, stakeholder engagement, client handling) reframed toward
      this role. No generic filler, no unrelated policy/ESG/degree lead.
-   - cv.skills: first group must be a job-aligned line containing at least 5
-     exact target-role/posting keywords (role skill keywords from the title and
-     posting may be included as curated transferable skills). Then add profile-
-     evidenced tools/competencies; omit or demote unrelated policy skills for
-     sales/market roles. Never invent tools, certifications, licenses or
-     qualifications.
+   - cv.skills: provide AT LEAST 6 grouped ATS skill bullet lines (6-8 lines).
+     The first group must align to the job and include at least 5 exact target-
+     role/posting keywords (role skill keywords from the title and posting may
+     be included as curated transferable skills). Then add profile-evidenced
+     tools/competencies across the remaining lines; omit or demote unrelated
+     policy skills for sales/market roles. Never invent tools, certifications,
+     licenses or qualifications.
    - cv.experience: keep each real title, company, location and dates EXACTLY
      as in the profile, reverse-chronological. Rewrite bullets using target
      posting keywords and preserve concrete duties from the profile (business
@@ -477,7 +478,7 @@ Return ONLY this JSON object (all values strings unless shown as arrays):
   "cv": {{
     "headline": "3-8 word target-job-aligned professional headline",
     "summary": "3-4 sentence professional summary tailored to the job",
-    "skills": ["Category: skill, skill, ...", "..."],
+    "skills": ["6-8 grouped lines: Category: skill, skill, ...", "..."],
     "experience": [
       {{
         "title": "existing paid/professional role title from profile",

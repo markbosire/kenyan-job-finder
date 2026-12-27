@@ -1760,6 +1760,8 @@ def test_ai_prompt_curates_cv_to_target_job_without_twisting_dates():
     assert "preserve concrete duties" in user
     assert '"headline": "3-8 word target-job-aligned professional headline"' in user
     assert '"ats_keywords":' in user
+    assert "AT LEAST 6 grouped ATS skill bullet lines" in user
+    assert "6-8 grouped lines" in user
 
 
 def test_generate_uses_target_job_headline_not_saved_profile_headline(
@@ -1837,3 +1839,21 @@ def test_prompt_version_change_invalidates_cached_cv(client, mock_ai, db_path, m
     assert third.status_code == 200, third.get_data(as_text=True)
     assert third.get_json()["cached"] is False
     assert len(mock_ai) == 2
+
+
+def test_cv_skills_are_expanded_to_at_least_six_bullet_lines():
+    raw = copy.deepcopy(SAMPLE_PAYLOAD["cv"])
+    raw["skills"] = [
+        "Languages: Python, JavaScript, TypeScript, SQL",
+        "Frameworks: Flask, Django, FastAPI, React",
+        "Databases: PostgreSQL, MySQL, Redis",
+    ]
+    data = cv.normalize_cv_data(raw)
+    assert len(data["skills"]) >= 6
+    text = cv.build_cv_text(data, profile=TEST_CANDIDATE)
+    skills_block = text.split("\nSKILLS\n", 1)[1].split("\nEXPERIENCE\n", 1)[0]
+    bullets = [line for line in skills_block.splitlines() if line.startswith("- ")]
+    assert len(bullets) >= 6
+    combined = " ".join(bullets)
+    for skill in ("Python", "Flask", "PostgreSQL", "React", "SQL"):
+        assert skill in combined

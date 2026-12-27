@@ -53,7 +53,7 @@ JOB_STATUS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS job_status (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     url TEXT NOT NULL,
-    status TEXT NOT NULL CHECK(status IN ('applied','ignored')),
+    status TEXT NOT NULL CHECK(status IN ('applied','bookmarked','ignored')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (user_id, url)
 )
@@ -278,11 +278,30 @@ def init_db_conn(conn):
                 INSERT OR IGNORE INTO job_status (user_id, url, status, updated_at)
                 SELECT ?, url, status, COALESCE(updated_at, datetime('now'))
                 FROM job_status_legacy
-                WHERE url IS NOT NULL AND status IN ('applied','ignored')
+                WHERE url IS NOT NULL AND status IN ('applied','bookmarked','ignored')
                 """,
                 (first_user[0],),
             )
         conn.execute("DROP TABLE job_status_legacy")
+    else:
+        # Older per-user tables had a CHECK constraint without 'bookmarked'.
+        table_row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='job_status'"
+        ).fetchone()
+        table_sql = (table_row[0] or "") if table_row else ""
+        if "bookmarked" not in table_sql:
+            conn.execute("ALTER TABLE job_status RENAME TO job_status_legacy")
+            conn.execute(JOB_STATUS_SCHEMA)
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO job_status (user_id, url, status, updated_at)
+                SELECT user_id, url, status, COALESCE(updated_at, datetime('now'))
+                FROM job_status_legacy
+                WHERE url IS NOT NULL
+                  AND status IN ('applied','bookmarked','ignored')
+                """
+            )
+            conn.execute("DROP TABLE job_status_legacy")
 
     conn.execute(GENERATED_DOCUMENTS_SCHEMA)
     doc_cols = _table_columns(conn, "generated_documents")

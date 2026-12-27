@@ -176,8 +176,18 @@ def test_jobs_page_markup_has_tabs_filters_and_actions(client, db_path):
     index_resp = client.get("/")
     html = index_resp.get_data(as_text=True)
     assert "no-store" in index_resp.headers.get("Cache-Control", "")
+    assert "All Jobs" in html
+    assert "Bookmarked Jobs" in html
     assert "Applied Jobs" in html
     assert "Ignored Jobs" in html
+    assert (html.index("All Jobs") < html.index("Bookmarked Jobs")
+            < html.index("Applied Jobs") < html.index("Ignored Jobs"))
+    assert 'data-tab="bookmarked"' in html
+    assert 'id="count-bookmarked"' in html
+    assert "bookmark-btn" in html
+    assert "Administrative & Office Support" in html
+    assert "Records & Information Management" in html
+    assert "HR, Procurement & Logistics" in html
     assert "More details" in html
     assert 'data-detail-href' in html
     assert 'id="level-filter"' in html
@@ -236,6 +246,12 @@ def test_saved_searches_crud_and_isolation(app, db_path):
     deleted = a.delete(f"/api/saved-searches/{search['id']}")
     assert deleted.status_code == 200
     assert [s["query"] for s in a.get("/api/saved-searches").get_json()["searches"]] == [{"type": "Backend"}]
+
+    bookmarked = a.post("/api/saved-searches", json={"tab": "bookmarked"})
+    assert bookmarked.status_code == 200
+    bm = bookmarked.get_json()["search"]
+    assert bm["label"] == "Bookmarked Jobs"
+    assert bm["query"] == {"tab": "bookmarked"}
 
 
 def test_saved_searches_validation_and_gating(client):
@@ -453,7 +469,7 @@ def test_policy_profile_job_type_taxonomy():
         "Safeguarding Intern": "Gender & Inclusion",
         "Development Studies Intern": "Development & Trade",
         "Learning and Development Intern": "Operations & Admin",
-        "Administration Officer": "Operations & Admin",
+        "Administration Officer": "Administrative & Office Support",
         "Accountant": "Other",
         # Political / electoral / diplomatic
         "Political Party Programme Officer": "Politics & Elections",
@@ -542,3 +558,55 @@ def test_jobs_api_uses_profile_specific_job_types(client, db_path):
     assert jobs["https://example.com/tech"]["job_type"] == "Other"
     detail = client.get("/job?url=https://example.com/research").get_data(as_text=True)
     assert "Research &amp; Policy" in detail
+
+
+def test_new_administrative_and_records_job_types():
+    expected = {
+        "Administrative Assistant": ("Administrative & Office Support", "Mid level"),
+        "Office Administrator": ("Administrative & Office Support", "Mid level"),
+        "Office Assistant": ("Administrative & Office Support", "Mid level"),
+        "Office Manager Trainee": ("Administrative & Office Support", "Entry level"),
+        "Front Office Administrator": ("Administrative & Office Support", "Mid level"),
+        "Receptionist": ("Administrative & Office Support", "Mid level"),
+        "Secretary": ("Administrative & Office Support", "Mid level"),
+        "Personal Assistant": ("Administrative & Office Support", "Mid level"),
+        "Virtual Assistant": ("Administrative & Office Support", "Mid level"),
+        "Clerical Officer": ("Administrative & Office Support", "Mid level"),
+        "Office Clerk": ("Administrative & Office Support", "Mid level"),
+        "General Clerk": ("Administrative & Office Support", "Mid level"),
+        "Records Management Officer": ("Records & Information Management", "Mid level"),
+        "Records Assistant": ("Records & Information Management", "Mid level"),
+        "Records Clerk": ("Records & Information Management", "Mid level"),
+        "Registry Clerk": ("Records & Information Management", "Mid level"),
+        "Registry Assistant": ("Records & Information Management", "Mid level"),
+        "Filing Clerk": ("Records & Information Management", "Mid level"),
+        "File Management Assistant": ("Records & Information Management", "Mid level"),
+        "Archives Assistant": ("Records & Information Management", "Mid level"),
+        "Archivist Trainee": ("Records & Information Management", "Entry level"),
+        "Document Controller": ("Records & Information Management", "Mid level"),
+        "Documentation Assistant": ("Records & Information Management", "Mid level"),
+        "Information Management Assistant": ("Records & Information Management", "Mid level"),
+        "Data Entry Clerk": ("Records & Information Management", "Entry level"),
+        "Data Management Assistant": ("Records & Information Management", "Mid level"),
+        "Database Administrator Assistant": ("Records & Information Management", "Mid level"),
+        "Correspondence Clerk": ("Administrative & Office Support", "Mid level"),
+        "Mailroom Clerk": ("Administrative & Office Support", "Mid level"),
+        "Dispatch Clerk": ("Administrative & Office Support", "Mid level"),
+        "Minute Secretary": ("Administrative & Office Support", "Mid level"),
+        "Board Secretariat Assistant": ("Administrative & Office Support", "Mid level"),
+        "Committee Secretary": ("Administrative & Office Support", "Mid level"),
+        "Scheduling Coordinator": ("Administrative & Office Support", "Mid level"),
+        "Travel Coordinator": ("Administrative & Office Support", "Mid level"),
+        "Logistics Assistant": ("HR, Procurement & Logistics", "Mid level"),
+        "Procurement Assistant": ("HR, Procurement & Logistics", "Mid level"),
+        "Human Resources Assistant": ("HR, Procurement & Logistics", "Mid level"),
+        "Personnel Records Clerk": ("Records & Information Management", "Mid level"),
+        "Admissions Officer": ("Administrative & Office Support", "Mid level"),
+        "Customer Care Desk Officer": ("Customer Service & Success", "Mid level"),
+    }
+    for title, (job_type, level) in expected.items():
+        assert job_type_for_policy(title) == job_type, (title, job_type_for_policy(title))
+        assert job_level_for(title) == level, (title, job_level_for(title))
+    assert profile_job_type_taxonomy({
+        "desired_jobs": ["Administrative Assistant", "Records Clerk", "Receptionist"]
+    }) == "policy"

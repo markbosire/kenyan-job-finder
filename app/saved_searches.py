@@ -13,7 +13,7 @@ import sqlite3
 from .db import get_db
 
 ALLOWED_QUERY_KEYS = ("q", "source", "location", "level", "type", "method", "tab")
-TAB_VALUES = ("all", "applied", "ignored")
+TAB_VALUES = ("all", "bookmarked", "applied", "ignored")
 MAX_SAVED_PER_USER = 12
 
 
@@ -72,7 +72,7 @@ def normalize_query(data):
     tab = tab.strip().lower()
     if tab not in TAB_VALUES:
         raise SavedSearchValidationError(
-            "tab must be one of: all, applied, ignored"
+            "tab must be one of: all, bookmarked, applied, ignored"
         )
     if tab != "all":
         query["tab"] = tab
@@ -104,7 +104,9 @@ def query_label(query):
     }
     if query.get("method") in method_labels:
         parts.append(method_labels[query["method"]])
-    if query.get("tab") == "applied":
+    if query.get("tab") == "bookmarked":
+        parts.append("Bookmarked Jobs")
+    elif query.get("tab") == "applied":
         parts.append("Applied Jobs")
     elif query.get("tab") == "ignored":
         parts.append("Ignored Jobs")

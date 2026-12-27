@@ -45,6 +45,10 @@ _LEVEL_RULES = [
         r"head of (?:engineering|technology|software|product)|executive)\b",
     ),
     (
+        "Entry level",
+        r"\b(?:trainee|traineeship|graduate)\b",
+    ),
+    (
         "Manager",
         r"\b(?:manager|engineering manager|delivery manager|people manager)\b",
     ),
@@ -56,7 +60,7 @@ _LEVEL_RULES = [
     ("Junior", r"(?:\bjunior\b|\bjr\b\.?)"),
     (
         "Entry level",
-        r"\b(?:entry level|entry|graduate|trainee|traineeship|associate)\b",
+        r"\b(?:entry level|entry|associate)\b",
     ),
     ("Mid level", r"\b(?:mid level|midlevel|mid|intermediate)\b"),
 ]
@@ -234,6 +238,9 @@ POLICY_JOB_TYPE_OPTIONS = [
     "Development & Trade",
     "Sales & Business Development",
     "Customer Service & Success",
+    "Administrative & Office Support",
+    "Records & Information Management",
+    "HR, Procurement & Logistics",
     "Operations & Admin",
     "Other",
 ]
@@ -342,7 +349,38 @@ _POLICY_TYPE_RULES = [
         "Customer Service & Success",
         r"(?:\bcustomer\s+service\b|\bcustomer\s+success\b|"
         r"\bcustomer\s+support\b|\bclient\s+service\b|"
-        r"\bcall\s+center\b|\bcontact\s+center\b)",
+        r"\bcustomer\s+care\b|\bcall\s+center\b|\bcontact\s+center\b)",
+    ),
+    (
+        "Records & Information Management",
+        r"(?:\brecords?\s+(?:management\s+officer|officer|assistant|clerk)\b|"
+        r"\bregistry\s+(?:clerk|assistant)\b|\bfiling\s+clerk\b|"
+        r"\bfile\s+management\s+assistant\b|\barchives?\s+assistant\b|"
+        r"\barchivist(?:\s+trainee)?\b|\bdocument\s+controller\b|"
+        r"\bdocumentation\s+(?:officer|assistant)\b|"
+        r"\binformation\s+management\s+assistant\b|"
+        r"\bdata\s+entry\s+clerk\b|\bdata\s+management\s+assistant\b|"
+        r"\bdatabase\s+administrator\s+assistant\b|"
+        r"\bpersonnel\s+records\s+clerk\b)",
+    ),
+    (
+        "Administrative & Office Support",
+        r"(?:\badministrative\s+(?:assistant|officer|support|manager|coordinator)\b|"
+        r"\badministration\s+(?:assistant|officer|manager)\b|"
+        r"\boffice\s+(?:administrator|assistant|manager(?:\s+trainee)?|clerk|coordinator|support)\b|"
+        r"\bfront\s+office(?:\s+administrator)?\b|\breceptionist\b|"
+        r"\bsecretar(?:y|ies)\b|\bminute\s+secretary\b|"
+        r"\bpersonal\s+assistant\b|\bvirtual\s+assistant\b|"
+        r"\bclerical\s+officer\b|\bgeneral\s+clerk\b|"
+        r"\bboard\s+secretariat(?:\s+assistant)?\b|\bcommittee\s+secretary\b|"
+        r"\bscheduling\s+coordinator\b|\btravel\s+coordinator\b|"
+        r"\badmissions?\s+officer\b|"
+        r"\b(?:correspondence|mailroom|dispatch)\s+clerk\b)",
+    ),
+    (
+        "HR, Procurement & Logistics",
+        r"(?:\bhuman\s+resources?\s+assistant\b|\bhr\s+assistant\b|"
+        r"\bprocurement\s+assistant\b|\blogs?istics?\s+assistant\b)",
     ),
     (
         "Operations & Admin",
@@ -377,7 +415,9 @@ _POLICY_PROFILE_SIGNALS = re.compile(
     r"inclusion|humanitarian|refugee|migration|diplomat|foreign\s+service|"
     r"climate|environment|energy|development|trade|economic|community|"
     r"communications|public\s+affairs|stakeholder|records|documentation|"
-    r"administrat|knowledge\s+management|safeguard|caseworker)"
+    r"administrat|knowledge\s+management|safeguard|caseworker|"
+    r"office|reception|secretar|clerical|registry|filing|archiv|"
+    r"procurement|logistics|human\s+resources|scheduling|admissions|customer\s+care)"
 )
 
 

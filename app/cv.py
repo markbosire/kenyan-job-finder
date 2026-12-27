@@ -164,6 +164,69 @@ def _normalize_skills(raw):
     return _clean_lines(raw)
 
 
+def _split_skill_items(text):
+    items, buf, depth = [], [], 0
+    for ch in str(text or ""):
+        if ch == "(":
+            depth += 1
+        elif ch == ")" and depth:
+            depth -= 1
+        if ch in (",", ";") and depth == 0:
+            item = "".join(buf).strip()
+            if item:
+                items.append(item)
+            buf = []
+        else:
+            buf.append(ch)
+    item = "".join(buf).strip()
+    if item:
+        items.append(item)
+    return items
+
+
+def _split_skill_line(line):
+    text = str(line or "").strip()
+    if ":" in text:
+        prefix, body = text.split(":", 1)
+        prefix = prefix.strip()
+        if 0 < len(prefix) <= 60 and body.strip():
+            return prefix, _split_skill_items(body)
+    return "", _split_skill_items(text)
+
+
+def _format_skill_line(prefix, items):
+    body = ", ".join(item for item in items if item)
+    if not body:
+        return ""
+    return f"{prefix}: {body}" if prefix else body
+
+
+def _ensure_min_skill_lines(skills, min_lines=6):
+    """Keep grouped skill lines, splitting long groups to at least min_lines."""
+    lines = [str(skill).strip() for skill in (skills or []) if str(skill).strip()]
+    if len(lines) >= min_lines:
+        return lines
+    parsed = [_split_skill_line(line) for line in lines]
+    while len(parsed) < min_lines:
+        best = -1
+        best_count = 1
+        for idx, (_prefix, items) in enumerate(parsed):
+            if len(items) > best_count:
+                best, best_count = idx, len(items)
+        if best < 0:
+            break
+        prefix, items = parsed[best]
+        mid = (len(items) + 1) // 2
+        left, right = items[:mid], items[mid:]
+        parsed[best:best + 1] = [(prefix, left), (prefix, right)]
+    result = []
+    for prefix, items in parsed:
+        line = _format_skill_line(prefix, items)
+        if line:
+            result.append(line)
+    return result
+
+
 def _normalize_experience(raw):
     if raw is None:
         return []
@@ -320,7 +383,9 @@ def normalize_cv_data(raw):
     if not isinstance(raw, dict):
         raise ValueError("CV data must be an object")
     summary = _text(_first(raw, ("summary", "professional_summary", "profile")))
-    skills = _normalize_skills(_first(raw, ("skills", "core_skills", "technical_skills"), []))
+    skills = _ensure_min_skill_lines(
+        _normalize_skills(_first(raw, ("skills", "core_skills", "technical_skills"), []))
+    )
     experience = _normalize_experience(_first(raw, ("experience", "work_experience", "employment"), []))
     volunteer = _normalize_experience(
         _first(raw, ("volunteer", "volunteer_experience", "volunteering", "community_service"), [])

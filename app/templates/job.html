@@ -64,6 +64,7 @@
   .badges{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
   .badge{display:inline-flex;align-items:center;gap:6px;font-family:'PT Mono',monospace;font-size:10.5px;letter-spacing:0.06em;text-transform:uppercase;padding:5px 10px;border-radius:999px;border:1px solid var(--line);color:var(--ink-soft);background:#F4F6F8;white-space:nowrap;}
   .badge .ic{color:var(--icon);}
+  .badge.status-bookmarked{color:var(--green);border-color:#B7DCC2;background:var(--green-soft);}
   .badge.status-applied{color:var(--green);border-color:#B7DCC2;background:var(--green-soft);}
   .badge.status-ignored{color:var(--ink-soft);border-color:var(--line-strong);background:#EEF0F2;}
   .detail-meta-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:16px;}
@@ -219,7 +220,7 @@
           {% if job and job.application_method %}
           <span class="badge method"{% if job.application_method_tooltip %} title="{{ job.application_method_tooltip }}"{% endif %}><svg class="ic" aria-hidden="true"><use href="#{% if job.application_method == 'email' or job.application_method == 'mixed' %}i-mail{% elif job.application_method == 'form' %}i-file{% else %}i-info{% endif %}"/></svg>{{ job.application_method_label }}</span>
           {% endif %}
-          {% if job_status == 'applied' %}<span class="badge status-applied">Applied</span>{% elif job_status == 'ignored' %}<span class="badge status-ignored">Ignored</span>{% endif %}
+          {% if job_status == 'bookmarked' %}<span class="badge status-bookmarked">Bookmarked</span>{% elif job_status == 'applied' %}<span class="badge status-applied">Applied</span>{% elif job_status == 'ignored' %}<span class="badge status-ignored">Ignored</span>{% endif %}
         </div>
       </div>
       <div class="detail-meta-row">

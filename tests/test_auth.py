@@ -175,7 +175,14 @@ def test_status_is_per_user_and_crud(db_path):
     assert b.post("/api/status", json={"url": job_url, "status": "ignored"}).status_code == 200
     assert b.get("/api/status").get_json()[key] == "ignored"
 
+    assert a.post("/api/status", json={"url": job_url, "status": "bookmarked"}).status_code == 200
+    assert a.get("/api/status").get_json()[key] == "bookmarked"
+    assert a.get("/api/jobs").get_json()[0]["status"] == "bookmarked"
+    detail = a.get("/job?url=" + job_url).get_data(as_text=True)
+    assert "Bookmarked" in detail and "status-bookmarked" in detail
     # A's status must be untouched by B
+    assert b.get("/api/status").get_json()[key] == "ignored"
+    assert a.post("/api/status", json={"url": job_url, "status": "applied"}).status_code == 200
     assert a.get("/api/status").get_json()[key] == "applied"
 
     # Clear via null status
@@ -230,3 +237,58 @@ def test_legacy_job_status_table_is_migrated(tmp_path):
     conn.close()
     assert "user_id" in cols
     assert rows == [(1, "https://example.com/legacy", "applied")]
+    # The migrated table accepts the new bookmarked status.
+    updated = sqlite3.connect(path)
+    updated.execute(
+        "UPDATE job_status SET status = 'bookmarked' WHERE user_id = 1 AND url = ?",
+        ("https://example.com/legacy",),
+    )
+    updated.commit()
+    assert updated.execute(
+        "SELECT status FROM job_status WHERE user_id = 1"
+    ).fetchone()[0] == "bookmarked"
+    updated.close()
+
+
+def test_per_user_job_status_table_migrates_bookmarked(tmp_path):
+    path = str(tmp_path / "old_status.db")
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        """
+        CREATE TABLE users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email TEXT NOT NULL COLLATE NOCASE UNIQUE,
+            name TEXT,
+            password_hash TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+        );
+        CREATE TABLE job_status (
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            url TEXT NOT NULL,
+            status TEXT NOT NULL CHECK(status IN ('applied','ignored')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            PRIMARY KEY (user_id, url)
+        );
+        INSERT INTO users (email, name, password_hash) VALUES ('u@example.com', 'U', 'x');
+        INSERT INTO job_status (user_id, url, status) VALUES (1, 'https://example.com/a', 'applied');
+        INSERT INTO job_status (user_id, url, status) VALUES (1, 'https://example.com/b', 'ignored');
+        """
+    )
+    conn.commit(); conn.close()
+    init_db(path)
+    conn = sqlite3.connect(path)
+    rows = conn.execute(
+        "SELECT user_id, url, status FROM job_status ORDER BY url"
+    ).fetchall()
+    assert rows == [
+        (1, "https://example.com/a", "applied"),
+        (1, "https://example.com/b", "ignored"),
+    ]
+    conn.execute(
+        "INSERT INTO job_status (user_id, url, status) VALUES (1, 'https://example.com/c', 'bookmarked')"
+    )
+    conn.commit()
+    assert conn.execute(
+        "SELECT status FROM job_status WHERE url = 'https://example.com/c'"
+    ).fetchone()[0] == "bookmarked"
+    conn.close()
