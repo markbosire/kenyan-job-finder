@@ -231,6 +231,7 @@ def test_jobs_page_markup_has_tabs_filters_and_actions(client, db_path):
     assert 'id="pagination"' in html
     assert 'id="page-info"' in html
     assert 'id="page-controls"' in html
+    assert 'const PAGE_SIZE = 20;' in html
     assert 'href="/sources"' in html
     # Sources chart/overview moved to /sources.
     assert "Jobs per source" not in html
