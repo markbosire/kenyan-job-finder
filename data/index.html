@@ -151,7 +151,10 @@
   @media(max-width:700px){
     body{padding:0 0 84px;}
     .frame-head{padding:11px 14px;}
+    .tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));}
     .tabs .tab{padding:14px 4px;font-size:10px;gap:4px;white-space:nowrap;min-width:0;}
+    .tabs .tab:nth-child(2n){border-right:none;}
+    .tabs .tab:nth-child(-n+2){border-bottom:1px solid var(--line);}
     .tab .ic{display:none;}
     .tab .n{min-width:18px;height:18px;font-size:9.5px;padding:0 4px;}
     .filters{grid-template-columns:1fr;}
