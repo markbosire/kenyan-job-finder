@@ -2,6 +2,7 @@
 import json
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
 
@@ -30,6 +31,7 @@ DEFAULT_TENANTS = [
         "source": "Oracle/UNDP",
         "host": "estm.fa.em2.oraclecloud.com",
         "site": "CX_1",
+        "include_remote": True,
     },
     {
         "key": "save",
@@ -45,6 +47,46 @@ DEFAULT_TENANTS = [
         "host": "eipn.fa.us2.oraclecloud.com",
         "site": "CX_1",
     },
+    {
+        "key": "iom",
+        "label": "IOM",
+        "source": "Oracle/IOM",
+        "host": "fa-evlj-saasfaprod1.fa.ocs.oraclecloud.com",
+        "site": "CX_1001",
+        "include_remote": True,
+    },
+    {
+        "key": "unwomen",
+        "label": "UN Women",
+        "source": "Oracle/UN Women",
+        "host": "estm.fa.em2.oraclecloud.com",
+        "site": "CX_1001",
+        "include_remote": True,
+    },
+    {
+        "key": "unfpa",
+        "label": "UNFPA",
+        "source": "Oracle/UNFPA",
+        "host": "estm.fa.em2.oraclecloud.com",
+        "site": "CX_2003",
+        "include_remote": True,
+    },
+    {
+        "key": "wmo",
+        "label": "WMO",
+        "source": "Oracle/WMO",
+        "host": "estm.fa.em2.oraclecloud.com",
+        "site": "CX_5001",
+        "include_remote": True,
+    },
+    {
+        "key": "icao",
+        "label": "ICAO",
+        "source": "Oracle/ICAO",
+        "host": "estm.fa.em2.oraclecloud.com",
+        "site": "CX_3001",
+        "include_remote": True,
+    },
 ]
 
 
@@ -55,8 +97,12 @@ class OracleJobs(ScraperBase):
         super().__init__(config)
         self.name = "OracleJobs"
         self.days_limit = int(self.config.get("days_limit", 0) or 0)
-        self.max_details = max(0, int(self.config.get("max_details", 20) or 20))
-        self.request_delay = float(self.config.get("request_delay", 0.3) or 0)
+        self.max_details = max(0, int(self.config.get("max_details", 40) or 40))
+        self.per_tenant_details = max(
+            1, int(self.config.get("per_tenant_details", 6) or 6)
+        )
+        self.request_delay = float(self.config.get("request_delay", 0.15) or 0)
+        self.tenant_workers = max(1, min(4, int(self.config.get("tenant_workers", 4) or 4)))
         self.session = requests.Session()
         self.scrape_data = []
         tenants = self.config.get("oracle_tenants")
@@ -96,7 +142,7 @@ class OracleJobs(ScraperBase):
         return reqs
 
     @staticmethod
-    def _is_kenya(req):
+    def _is_kenya(req, include_remote=False):
         try:
             if str(req.get("PrimaryLocationCountry") or "").upper() == "KE":
                 return True
@@ -112,6 +158,10 @@ class OracleJobs(ScraperBase):
         text = " ".join(str(x) for x in check_fields if x)
         low = text.lower()
         if "kenya" in low or "nairobi" in low:
+            return True
+        if include_remote and any(
+            marker in low for marker in ("home based", "home-based", "homebased", "remote")
+        ):
             return True
         # Also catch structured country codes in nested locations.
         try:
@@ -146,15 +196,21 @@ class OracleJobs(ScraperBase):
     def _detail_url(self, tenant):
         return f"https://{tenant['host']}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails"
 
-    def _fetch_tenant(self, tenant, detail_budget_left):
+    def _fetch_tenant(self, tenant, detail_budget_left=None, session=None):
         """Return (jobs, detail_fetches_used)."""
+        session = session or self.session
+        if detail_budget_left is None:
+            detail_budget_left = min(
+                self.max_details,
+                int(tenant.get("max_details", self.per_tenant_details) or self.per_tenant_details),
+            )
         params = {
             "onlyData": "true",
             "expand": "requisitionList.secondaryLocations",
             "finder": f"findReqs;siteNumber={tenant['site']},limit=200,offset=0,sortBy=POSTING_DATES_DESC",
         }
         resp = http_get(self._list_url(tenant), params=params,
-                        headers={"Accept": "application/json"}, session=self.session, logger=lgr)
+                        headers={"Accept": "application/json"}, session=session, logger=lgr)
         if self.request_delay:
             time.sleep(self.request_delay)
         if resp is None:
@@ -169,8 +225,9 @@ class OracleJobs(ScraperBase):
         lgr.info("Oracle/%s: %d requisitions listed", tenant.get("label"), len(reqs))
         jobs = []
         used = 0
+        include_remote = bool(tenant.get("include_remote", False))
         for req in reqs:
-            if not self._is_kenya(req):
+            if not self._is_kenya(req, include_remote=include_remote):
                 continue
             req_id = req.get("Id") or req.get("RequisitionId")
             if not req_id:
@@ -191,7 +248,7 @@ class OracleJobs(ScraperBase):
                 }
                 dresp = http_get(self._detail_url(tenant), params=detail_params,
                                  headers={"Accept": "application/json"},
-                                 session=self.session, logger=lgr)
+                                 session=session, logger=lgr)
                 used += 1
                 if self.request_delay:
                     time.sleep(self.request_delay)
@@ -244,13 +301,37 @@ class OracleJobs(ScraperBase):
     def scrape(self):
         lgr.info(f"Scraping {self.name}")
         results = []
-        remaining_details = self.max_details
-        for idx, tenant in enumerate(self.tenants):
-            jobs, used = self._fetch_tenant(tenant, remaining_details)
-            remaining_details = max(0, remaining_details - used)
-            results.extend(jobs)
-            if idx < len(self.tenants) - 1 and self.request_delay:
-                time.sleep(self.request_delay)
+        tenants = list(self.tenants)
+
+        def run_tenant(tenant):
+            per_tenant = int(
+                tenant.get("max_details", self.per_tenant_details)
+                or self.per_tenant_details
+            )
+            per_tenant = max(0, min(per_tenant, self.max_details))
+            sess = requests.Session()
+            try:
+                return tenant, self._fetch_tenant(tenant, per_tenant, session=sess)[0]
+            finally:
+                sess.close()
+
+        if self.tenant_workers > 1 and len(tenants) > 1:
+            with ThreadPoolExecutor(max_workers=self.tenant_workers) as pool:
+                futures = [pool.submit(run_tenant, t) for t in tenants]
+                by_key = {}
+                for fut in as_completed(futures):
+                    try:
+                        tenant, jobs = fut.result()
+                        by_key[tenant.get("key")] = jobs
+                    except Exception as exc:
+                        lgr.warning("Oracle tenant worker failed: %s", exc)
+                for tenant in tenants:
+                    results.extend(by_key.get(tenant.get("key"), []))
+        else:
+            for tenant in tenants:
+                results.extend(run_tenant(tenant)[1])
+                if self.request_delay:
+                    time.sleep(self.request_delay)
         self.scrape_data = results
         lgr.info("OracleJobs: %d jobs", len(results))
         return self.scrape_data

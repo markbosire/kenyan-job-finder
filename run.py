@@ -147,6 +147,28 @@ def run_kenya_scrapers(config, nontech=False):
         'scrapers.workafro.WorkAfro',
         'scrapers.campusbiz.CampusBiz',
         'scrapers.reliefweb.ReliefWeb',
+        # UN / global organisation direct sources
+        'scrapers.un_official.UNCareers',
+        'scrapers.un_official.ITCJobs',
+        'scrapers.un_official.UNVolunteers',
+        'scrapers.un_official.ILOJobs',
+        'scrapers.un_official.UNESCOJobs',
+        'scrapers.un_official.ITUJobs',
+        'scrapers.un_official.UNIDOJobs',
+        'scrapers.un_official.FAOJobs',
+        'scrapers.un_official.WHOJobs',
+        'scrapers.un_official.IAEAJobs',
+        'scrapers.un_official.WIPOJobs',
+        'scrapers.un_official.UNOPSJobs',
+        'scrapers.un_official.UNAIDSJobs',
+        'scrapers.un_official.IFADJobs',
+        'scrapers.worldbank.WorldBankJobs',
+        # Unofficial UN / global aggregators
+        'scrapers.un_aggregators.UNjobs',
+        'scrapers.un_aggregators.UNJobnet',
+        'scrapers.un_aggregators.UNVacancies',
+        'scrapers.un_aggregators.UNTalent',
+        'scrapers.un_aggregators.Impactpool',
     ]
     if nontech:
         skip = {'CorporateStaffing', 'CodingKenya'}

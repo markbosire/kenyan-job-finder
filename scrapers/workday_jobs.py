@@ -66,6 +66,29 @@ DEFAULT_TENANTS = [
         "site": "FHI_360_External_Career_Portal",
         "job_base": "https://fhi.wd1.myworkdayjobs.com/en-US/FHI_360_External_Career_Portal",
     },
+    {
+        "key": "unhcr",
+        "label": "UNHCR",
+        "source": "Workday/UNHCR",
+        "host": "unhcr.wd3.myworkdayjobs.com",
+        "tenant": "unhcr",
+        "site": "External",
+        "job_base": "https://unhcr.wd3.myworkdayjobs.com/en-US/External",
+    },
+    {
+        "key": "imf",
+        "label": "IMF",
+        "source": "Workday/IMF",
+        "host": "imf.wd5.myworkdayjobs.com",
+        "tenant": "imf",
+        "site": "IMF",
+        "job_base": "https://imf.wd5.myworkdayjobs.com/en-US/IMF",
+        # IMF has no Kenya-based postings in the current public API; fetch its
+        # small global board and let keyword matching (title/description) pick
+        # relevant roles for the profile.
+        "search_text": "",
+        "global": True,
+    },
 ]
 
 
@@ -339,7 +362,7 @@ class WorkdayJobs(ScraperBase):
             for posting in postings:
                 if not isinstance(posting, dict):
                     continue
-                if not self._is_kenya(posting):
+                if not tenant.get("global") and not self._is_kenya(posting):
                     continue
                 title = str(posting.get("title") or "").strip()
                 if not title:

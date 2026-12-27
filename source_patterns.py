@@ -65,6 +65,12 @@ SOURCE_PATTERNS = {
     "Greenhouse": ATS_PLATFORM,
     "GoogleJobs": GOOGLE_INDEX,
     "The Tech Hut": DIRECT_POSTING,
+    # Unofficial UN / global aggregators (wrapper pages link out to official postings)
+    "UNjobs": EXTERNAL_AGGREGATOR,
+    "UNJobnet": EXTERNAL_AGGREGATOR,
+    "UNVacancies": EXTERNAL_AGGREGATOR,
+    "UNTalent": EXTERNAL_AGGREGATOR,
+    "Impactpool": EXTERNAL_AGGREGATOR,
 }
 
 HOST_PATTERNS = [
@@ -90,6 +96,8 @@ HOST_PATTERNS = [
         "smartrecruiters.com", "breezy.hr", "teamtailor.com",
     ), ATS_PLATFORM),
     (("google.com",), GOOGLE_INDEX),
+    (("unjobs.org", "unjobnet.org", "unvacancies.org", "untalent.org",
+      "impactpool.org"), EXTERNAL_AGGREGATOR),
 ]
 
 # Provider names shown in GoogleJobs location hints that correspond to sources
