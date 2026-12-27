@@ -77,13 +77,17 @@
   .form-field label .optional{color:var(--ink-soft);letter-spacing:0.04em;}
   .req{color:var(--red);}
   .form-field input[type="text"],
+  .form-field select,
   .form-field textarea{width:100%;border:1px solid var(--line);border-radius:5px;padding:12px 14px;font-family:'IBM Plex Sans',sans-serif;font-size:14px;color:var(--ink);background:#fff;transition:border-color 0.15s,box-shadow 0.15s;}
+  .form-field select{cursor:pointer;height:46px;}
   .form-field textarea{min-height:104px;resize:vertical;line-height:1.65;}
   .form-field input::placeholder,
   .form-field textarea::placeholder{color:#A4ABB3;}
   .form-field input:hover:not(:disabled),
+  .form-field select:hover,
   .form-field textarea:hover{border-color:var(--line-strong);}
   .form-field input:focus,
+  .form-field select:focus,
   .form-field textarea:focus{outline:none;border-color:var(--green);box-shadow:0 0 0 3px rgba(21,128,61,0.14);}
   .form-field input[aria-invalid="true"],
   .form-field textarea[aria-invalid="true"]{border-color:var(--red);box-shadow:0 0 0 3px rgba(176,65,62,0.12);}
@@ -178,6 +182,7 @@
   <symbol id="i-pin" viewBox="0 0 24 24"><path d="M19 10c0 5-7 11-7 11s-7-6-7-11a7 7 0 0 1 14 0z"/><circle cx="12" cy="10" r="2.5"/></symbol>
   <symbol id="i-phone" viewBox="0 0 24 24"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.3 1.8.6 2.6a2 2 0 0 1-.5 2.1L8 9.6a16 16 0 0 0 6 6l1.2-1.2a2 2 0 0 1 2.1-.5c.8.3 1.7.5 2.6.6a2 2 0 0 1 1.7 2z"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0"/></symbol>
 </svg>
 {% set p = profile or {} %}
 {% set u = user or {} %}
@@ -313,6 +318,33 @@
         </div>
       </div>
 
+      <!-- WhatsApp notifications -->
+      <div class="frame">
+        <div class="frame-head"><svg class="ic" aria-hidden="true"><use href="#i-bell"/></svg>WhatsApp job alerts</div>
+        <div class="section-body">
+          <p class="section-hint">Get new matching jobs sent to your WhatsApp. Leave the number blank to turn alerts off. By default alerts fire when a job is posted for <strong>Entry level</strong> and <strong>Internship</strong> roles.</p>
+          <div class="form-grid">
+            <div class="form-field">
+              <label for="whatsapp-phone"><svg class="ic" aria-hidden="true"><use href="#i-phone"/></svg>WhatsApp number <span class="optional">(optional)</span></label>
+              <input type="text" id="whatsapp-phone" name="whatsapp_phone" inputmode="tel" autocomplete="tel" placeholder="+254 7XX XXX XXX" value="{{ p.get('whatsapp_phone') or '' }}">
+            </div>
+            <div class="form-field">
+              <label for="alert-frequency"><svg class="ic" aria-hidden="true"><use href="#i-bell"/></svg>Alert frequency</label>
+              <select id="alert-frequency" name="alert_frequency">
+                {% set current_freq = p.get('alert_frequency') or 'on_post' %}
+                {% for value, label in (alert_frequencies if alert_frequencies is defined and alert_frequencies else [('on_post','When a job is posted'),('hourly','Every hour'),('every_2h','Every 2 hours'),('every_6h','Every 6 hours'),('twice_daily','Twice a day'),('daily','Daily')]) %}
+                <option value="{{ value }}"{% if value == current_freq %} selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="form-field full">
+              <label id="alert-levels-label"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg>Job levels to alert me about</label>
+              <div class="levels" id="alert-levels-list" role="group" aria-labelledby="alert-levels-label"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div class="save-bar">
         <div class="save-status" id="save-status" role="status" aria-live="polite"></div>
         <button type="submit" id="save-btn" class="save-btn">Save profile</button>
@@ -344,6 +376,9 @@
   const expEmpty = document.getElementById('exp-empty');
   const addExpBtn = document.getElementById('add-exp-btn');
   const levelsList = document.getElementById('levels-list');
+  const alertLevelsList = document.getElementById('alert-levels-list');
+  const whatsappPhoneInput = document.getElementById('whatsapp-phone');
+  const alertFrequencySelect = document.getElementById('alert-frequency');
   const fullNameInput = document.getElementById('full-name');
   const headlineInput = document.getElementById('headline');
   const locationInput = document.getElementById('location');
@@ -590,6 +625,30 @@
   }
   renderLevels();
 
+  function renderAlertLevels(){
+    alertLevelsList.textContent = '';
+    const selected = Array.isArray(profile.alert_levels)
+      ? profile.alert_levels
+      : ['Entry level', 'Internship'];
+    levels.forEach(function(level){
+      const value = String(level);
+      const option = document.createElement('label');
+      option.className = 'level-option';
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.name = 'alert_levels';
+      checkbox.value = value;
+      checkbox.checked = selected.indexOf(value) !== -1;
+      const pill = document.createElement('span');
+      pill.className = 'level-pill';
+      pill.textContent = value;
+      option.appendChild(checkbox);
+      option.appendChild(pill);
+      alertLevelsList.appendChild(option);
+    });
+  }
+  renderAlertLevels();
+
   // ---------- Experience ----------
   function renumberExperiences(){
     const cards = expList.querySelectorAll('.exp-card');
@@ -756,6 +815,12 @@
     });
   }
 
+  function collectAlertLevels(){
+    return Array.prototype.slice.call(alertLevelsList.querySelectorAll('input[type="checkbox"]:checked')).map(function(cb){
+      return cb.value;
+    });
+  }
+
   function collectPayload(){
     return {
       full_name: fullNameInput.value.trim(),
@@ -766,7 +831,10 @@
       desired_jobs: desiredTags.getValues(),
       job_levels: collectJobLevels(),
       experiences: collectExperiences(),
-      skills: skillsTags.getValues()
+      skills: skillsTags.getValues(),
+      whatsapp_phone: whatsappPhoneInput.value.trim(),
+      alert_frequency: alertFrequencySelect ? alertFrequencySelect.value : 'on_post',
+      alert_levels: collectAlertLevels()
     };
   }
 

@@ -15,6 +15,7 @@ python maintenance.py --prune-irrelevant >> ./data/cron.log 2>&1 || true
 python maintenance.py --dedupe >> ./data/cron.log 2>&1 || true
 python maintenance.py --resolve-links >> ./data/cron.log 2>&1 || true
 python maintenance.py --detect-methods >> ./data/cron.log 2>&1 || true
+python whatsapp_notify.py >> ./data/whatsapp.log 2>&1 || true
 
 pgrep -f "api.py.*9090" > /dev/null || \
   nohup python api.py --port 9090 >> ./data/api.log 2>&1 &

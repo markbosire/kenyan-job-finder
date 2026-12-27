@@ -105,6 +105,10 @@ CREATE TABLE IF NOT EXISTS user_profiles (
     summary TEXT,
     desired_jobs TEXT NOT NULL DEFAULT '[]',
     job_levels TEXT NOT NULL DEFAULT '[]',
+    whatsapp_phone TEXT,
+    alert_frequency TEXT NOT NULL DEFAULT 'on_post',
+    alert_levels TEXT NOT NULL DEFAULT '["Entry level","Internship"]',
+    alerts_started_at TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
 )
@@ -155,6 +159,23 @@ CREATE TABLE IF NOT EXISTS user_jobs (
     first_delivered_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
     is_new INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (user_id, url)
+)
+"""
+
+WHATSAPP_NOTIFICATIONS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS whatsapp_notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    job_url TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK(status IN ('pending','sent','failed')),
+    provider_message_id TEXT,
+    error TEXT,
+    message_text TEXT,
+    attempted_at TEXT NOT NULL,
+    sent_at TEXT,
+    UNIQUE(user_id, job_url)
 )
 """
 
@@ -311,11 +332,28 @@ def init_db_conn(conn):
         )
     conn.execute(AI_USAGE_SCHEMA)
     conn.execute(USER_PROFILES_SCHEMA)
+    profile_cols = _table_columns(conn, "user_profiles")
+    for column, ddl in (
+        ("whatsapp_phone", "TEXT"),
+        ("alert_frequency", "TEXT NOT NULL DEFAULT 'on_post'"),
+        (
+            "alert_levels",
+            "TEXT NOT NULL DEFAULT '[\"Entry level\",\"Internship\"]'",
+        ),
+        ("alerts_started_at", "TEXT"),
+    ):
+        if column not in profile_cols:
+            conn.execute(f"ALTER TABLE user_profiles ADD COLUMN {column} {ddl}")
     conn.execute(USER_EXPERIENCES_SCHEMA)
     conn.execute(USER_SKILLS_SCHEMA)
     conn.execute(SAVED_SEARCHES_SCHEMA)
     conn.execute(USER_JOBS_SCHEMA)
     conn.execute(USER_LOOKUP_RUNS_SCHEMA)
+    conn.execute(WHATSAPP_NOTIFICATIONS_SCHEMA)
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_whatsapp_notifications_user_sent "
+        "ON whatsapp_notifications(user_id, status, sent_at)"
+    )
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_user_experiences_user "
         "ON user_experiences(user_id, sort_order)"

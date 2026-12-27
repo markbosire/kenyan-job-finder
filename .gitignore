@@ -19,3 +19,8 @@ output/
 *.egg-info/
 dist/
 build/
+
+# WhatsApp sender runtime state
+whatsapp/node_modules/
+data/whatsapp_auth/
+data/whatsapp_qr.txt

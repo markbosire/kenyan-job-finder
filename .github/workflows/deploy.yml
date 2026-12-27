@@ -87,8 +87,11 @@ jobs:
             --exclude 'data/jobs.db*' \
             --exclude 'data/scanned_pages.db*' \
             --exclude 'data/generated/' \
+            --exclude 'data/whatsapp_auth/' \
+            --exclude 'data/whatsapp_qr.txt' \
             --exclude 'data/*.log' \
             --exclude 'data/report.html' \
+            --exclude 'whatsapp/node_modules/' \
             ./ "oci-deploy:$DEPLOY_PATH/"
 
       - name: Run remote deploy

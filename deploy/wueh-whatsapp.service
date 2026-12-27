@@ -1,0 +1,24 @@
+[Unit]
+Description=Wueh! WhatsApp notification sender (Baileys)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__APP_USER__
+Group=__APP_USER__
+WorkingDirectory=__APP_DIR__/whatsapp
+EnvironmentFile=-__APP_DIR__/.env
+Environment=NODE_ENV=production
+Environment=WA_NOTIFY_HOST=127.0.0.1
+Environment=WA_NOTIFY_PORT=3010
+Environment=WA_SESSION=wueh-notify
+Environment=WA_AUTH_ROOT=__APP_DIR__/data/whatsapp_auth
+Environment=WA_QR_FILE=__APP_DIR__/data/whatsapp_qr.txt
+ExecStart=/usr/bin/node server.js
+Restart=on-failure
+RestartSec=10
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
