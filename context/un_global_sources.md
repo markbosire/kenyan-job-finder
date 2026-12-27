@@ -62,7 +62,7 @@ Added 20 new source scrapers and extended two existing platform scrapers:
 - Kenya-scoped aggregators use `assume_kenya=True` because their listing pages are
   already location-filtered.
 - Small global-only agencies (ITC, WIPO, UNAIDS) allow full-text keyword matches;
-  WIPO/IEEE/etc title-match restrictions are avoided for these small boards.
+  global title-match restrictions are relaxed for these small boards.
 - All sources respect `days_limit` when a date is available and dedupe by URL.
 
 ## Verification
