@@ -322,3 +322,98 @@ def test_run_scrape_worker_passes_profile_file_for_ai_relevance(tmp_path, monkey
     profile_path = cmd[cmd.index("--profile-file") + 1]
     # Temp dir is cleaned up after the worker exits, so verify the flag shape.
     assert profile_path.endswith("profile.json")
+
+
+def test_rotation_batch_cycles_titles_and_updates_cursor(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "jobs.db")
+    init_db(db_path)
+    conn = get_db(db_path)
+    try:
+        uid = _seed_user(
+            conn, "rotate@example.com",
+            ["Title A", "Title B", "Title C", "Title D", "Title E"],
+            ["Mid level"],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    batches = []
+
+    def fake_worker(user_id, keywords, days, db_path, log_dir,
+                    skip_verify, skip_jobspy, skip_kenya, timeout):
+        batches.append(list(keywords))
+        return [], ""
+
+    monkeypatch.setattr(user_search, "_run_scrape_worker", fake_worker)
+    monkeypatch.setattr(user_search, "_resolve_and_classify_new", lambda **kw: {})
+
+    first = user_search.run_rotation_batch(db_path, batch_size=2, enrich=False, workers=1)
+    assert batches[-1] == ["Title A", "Title B"]
+    assert first["rotation"][0]["next_cursor"] == 2
+    conn = get_db(db_path)
+    try:
+        assert conn.execute(
+            "SELECT cursor, last_batch_size FROM search_rotation WHERE user_id=?",
+            (uid,),
+        ).fetchone()[:] == (2, 2)
+    finally:
+        conn.close()
+
+    user_search.run_rotation_batch(db_path, batch_size=2, enrich=False, workers=1)
+    assert batches[-1] == ["Title C", "Title D"]
+    user_search.run_rotation_batch(db_path, batch_size=2, enrich=False, workers=1)
+    assert batches[-1] == ["Title E", "Title A"]
+
+    plan = user_search.rotation_plan(db_path, batch_size=2)
+    assert plan[0]["keywords"] == ["Title B", "Title C"]
+    assert plan[0]["next_cursor"] == 3
+    assert plan[0]["total_titles"] == 5
+
+
+def test_rotation_keeps_small_profile_titles_and_error_does_not_advance(
+    tmp_path, monkeypatch
+):
+    db_path = str(tmp_path / "jobs.db")
+    init_db(db_path)
+    conn = get_db(db_path)
+    try:
+        uid = _seed_user(
+            conn, "small@example.com",
+            ["Software Engineer", "Python Developer"], ["Mid level"],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    plan = user_search.rotation_plan(db_path, batch_size=8)
+    assert plan[0]["keywords"] == ["Software Engineer", "Python Developer"]
+    assert plan[0]["next_cursor"] == 0
+
+    # Failed worker should not advance a rotation cursor.
+    conn = get_db(db_path)
+    try:
+        conn.execute(
+            "UPDATE user_profiles SET desired_jobs=? WHERE user_id=?",
+            (json.dumps(["A", "B", "C", "D"]), uid),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    def failing_worker(user_id, keywords, days, db_path, log_dir,
+                       skip_verify, skip_jobspy, skip_kenya, timeout):
+        return [], "scraper failed"
+
+    monkeypatch.setattr(user_search, "_run_scrape_worker", failing_worker)
+    monkeypatch.setattr(user_search, "_resolve_and_classify_new", lambda **kw: {})
+    stats = user_search.run_rotation_batch(db_path, batch_size=2, enrich=False, workers=1)
+    assert stats["users"][0]["status"] == "error"
+    conn = get_db(db_path)
+    try:
+        row = conn.execute(
+            "SELECT cursor FROM search_rotation WHERE user_id=?", (uid,)
+        ).fetchone()
+        assert row is None
+    finally:
+        conn.close()
+    assert user_search.rotation_plan(db_path, batch_size=2)[0]["keywords"] == ["A", "B"]

@@ -45,6 +45,7 @@ DEFAULT_DAYS = 45
 DEFAULT_MAX_KEYWORDS = 20
 DEFAULT_WORKERS = 2
 DEFAULT_TIMEOUT = 1800
+DEFAULT_ROTATION_BATCH_SIZE = 8
 
 
 def _profile_keywords(profile, max_keywords, override=None):
@@ -57,6 +58,136 @@ def _profile_keywords(profile, max_keywords, override=None):
     return select_lookup_queries(
         profile.get("desired_jobs") or [], max_keywords
     )
+
+
+def _unique_titles(titles):
+    out = []
+    seen = set()
+    for title in titles or []:
+        text = str(title or "").strip()
+        if text and text.lower() not in seen:
+            seen.add(text.lower())
+            out.append(text)
+    return out
+
+
+def _select_rotation_batch(conn, user_id, desired_jobs, batch_size):
+    """Return ``(keywords, next_cursor, total_titles)`` for one rotation step."""
+    titles = _unique_titles(desired_jobs)
+    total = len(titles)
+    if not total:
+        return [], 0, 0
+    try:
+        batch_size = max(1, int(batch_size))
+    except (TypeError, ValueError):
+        batch_size = DEFAULT_ROTATION_BATCH_SIZE
+    if total <= batch_size:
+        return list(titles), 0, total
+    row = conn.execute(
+        "SELECT cursor FROM search_rotation WHERE user_id = ?", (int(user_id),)
+    ).fetchone()
+    cursor = int(row["cursor"] if row is not None else 0) % total
+    chosen = [titles[(cursor + i) % total] for i in range(batch_size)]
+    next_cursor = (cursor + batch_size) % total
+    return chosen, next_cursor, total
+
+
+def rotation_plan(db_path="./data/jobs.db", batch_size=DEFAULT_ROTATION_BATCH_SIZE,
+                  user_ids=None):
+    """Inspect the next rotation batch per complete profile without running."""
+    conn = get_db(db_path)
+    try:
+        init_db_conn(conn)
+        profiles = list_complete_profiles(conn)
+        if user_ids:
+            wanted = {int(x) for x in user_ids}
+            profiles = [p for p in profiles if p["user_id"] in wanted]
+        plan = []
+        for profile in profiles:
+            uid = profile["user_id"]
+            keywords, next_cursor, total = _select_rotation_batch(
+                conn, uid, profile.get("desired_jobs") or [], batch_size
+            )
+            plan.append({
+                "user_id": uid,
+                "email": profile.get("email", ""),
+                "total_titles": total,
+                "keywords": keywords,
+                "next_cursor": next_cursor,
+            })
+        return plan
+    finally:
+        conn.close()
+
+
+def run_rotation_batch(db_path="./data/jobs.db", batch_size=DEFAULT_ROTATION_BATCH_SIZE,
+                       days=DEFAULT_DAYS, user_ids=None, workers=DEFAULT_WORKERS,
+                       timeout=DEFAULT_TIMEOUT, skip_verify=False,
+                       skip_jobspy=False, skip_kenya=False, enrich=True,
+                       log=None):
+    """Advance every profile's per-user search-title rotation by one batch."""
+    log = log or lgr
+    plan = rotation_plan(db_path, batch_size=batch_size, user_ids=user_ids)
+    keywords_by_user = {
+        entry["user_id"]: entry["keywords"]
+        for entry in plan if entry["keywords"]
+    }
+    if not keywords_by_user:
+        log.info("Rotation: no complete profiles/keywords to run")
+        return {
+            "checked_users": 0, "users": [], "new_jobs_stored": 0,
+            "rotation": [], "rotation_batch_size": int(batch_size),
+        }
+    stats = run_user_search(
+        db_path,
+        days=days,
+        max_keywords=batch_size,
+        user_ids=user_ids,
+        keywords_by_user=keywords_by_user,
+        workers=workers,
+        timeout=timeout,
+        skip_verify=skip_verify,
+        skip_jobspy=skip_jobspy,
+        skip_kenya=skip_kenya,
+        enrich=enrich,
+        log=log,
+    )
+    by_user = {u.get("user_id"): u for u in stats.get("users") or []}
+    entry_by_user = {e["user_id"]: e for e in plan}
+    conn = get_db(db_path)
+    try:
+        init_db_conn(conn)
+        updated = []
+        for uid, entry in entry_by_user.items():
+            result = by_user.get(uid) or {}
+            if result.get("status") != "ok":
+                continue
+            conn.execute(
+                """
+                INSERT INTO search_rotation (user_id, cursor, last_batch_size, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    cursor = excluded.cursor,
+                    last_batch_size = excluded.last_batch_size,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    int(uid), int(entry["next_cursor"]),
+                    len(entry["keywords"]), now_iso(),
+                ),
+            )
+            updated.append(uid)
+        conn.commit()
+    finally:
+        conn.close()
+    stats["rotation"] = plan
+    stats["rotation_batch_size"] = int(batch_size)
+    stats["rotation_cursors_updated"] = updated
+    log.info(
+        "Rotation batch done: size=%s cursors_updated=%s",
+        batch_size, updated,
+    )
+    return stats
 
 
 def _run_scrape_worker(user_id, keywords, days, db_path, log_dir,
@@ -155,7 +286,7 @@ def run_user_search(db_path="./data/jobs.db", days=DEFAULT_DAYS,
                     keywords_override=None, workers=DEFAULT_WORKERS,
                     timeout=DEFAULT_TIMEOUT, skip_verify=False,
                     skip_jobspy=False, skip_kenya=False, enrich=True,
-                    log=None):
+                    log=None, keywords_by_user=None):
     """Run independent full-source scrapes per user in parallel, then store/distribute."""
     log = log or lgr
     started = time.perf_counter()
@@ -175,9 +306,12 @@ def run_user_search(db_path="./data/jobs.db", days=DEFAULT_DAYS,
         started_at = now_iso()
         tasks = []
         for profile in profiles:
-            keywords = _profile_keywords(
-                profile, max_keywords, override=keywords_override
-            )
+            if keywords_by_user and profile["user_id"] in keywords_by_user:
+                keywords = _unique_titles(keywords_by_user[profile["user_id"]])
+            else:
+                keywords = _profile_keywords(
+                    profile, max_keywords, override=keywords_override
+                )
             cur = conn.execute(
                 """
                 INSERT INTO user_lookup_runs
@@ -422,6 +556,10 @@ def main():
     parser.add_argument("--no-parallel", action="store_true",
                         help="Run user scrapes sequentially (workers=1)")
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
+    parser.add_argument("--rotation", action="store_true",
+                        help="Advance each profile's search-title rotation batch")
+    parser.add_argument("--batch-size", type=int, default=DEFAULT_ROTATION_BATCH_SIZE,
+                        help="Titles per rotation batch (default 8)")
     parser.add_argument("--dry-run", action="store_true",
                         help="Print selected user keywords and exit")
     parser.add_argument("--verbose", action="store_true")
@@ -438,6 +576,13 @@ def main():
             override = json.load(fh)
 
     if args.dry_run:
+        if args.rotation:
+            plan = rotation_plan(
+                args.db, batch_size=args.batch_size,
+                user_ids=[args.user_id] if args.user_id is not None else None,
+            )
+            print("User search rotation dry-run:", json.dumps(plan, ensure_ascii=False))
+            return
         conn = get_db(args.db)
         try:
             profiles = list_complete_profiles(conn)
@@ -452,6 +597,23 @@ def main():
             }
             for p in profiles
         ], ensure_ascii=False))
+        return
+
+    if args.rotation:
+        stats = run_rotation_batch(
+            args.db,
+            batch_size=args.batch_size,
+            days=args.days,
+            user_ids=[args.user_id] if args.user_id is not None else None,
+            workers=1 if args.no_parallel else args.workers,
+            timeout=args.timeout,
+            skip_verify=args.skip_verify,
+            skip_jobspy=args.skip_jobspy,
+            skip_kenya=args.skip_kenya,
+            enrich=not args.skip_enrich,
+            log=lgr,
+        )
+        print("User search rotation:", json.dumps(stats, sort_keys=True, default=str))
         return
 
     stats = run_user_search(

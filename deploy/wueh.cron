@@ -1,7 +1,6 @@
 SHELL=/bin/bash
 MAILTO=""
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-# Every 30 minutes: lightweight per-user job check + WhatsApp alerts.
+# Every 30 minutes: advance each profile's search-title rotation batch (all sources)
+# and send any eligible WhatsApp job alerts.
 */30 * * * * __APP_USER__ cd __APP_DIR__ && bash notify_cron.sh
-# Full all-source per-user scrape twice daily; WhatsApp sender runs after it too.
-30 5,17 * * * __APP_USER__ cd __APP_DIR__ && bash user_search.sh

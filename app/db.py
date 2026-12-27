@@ -162,6 +162,15 @@ CREATE TABLE IF NOT EXISTS user_jobs (
 )
 """
 
+SEARCH_ROTATION_SCHEMA = """
+CREATE TABLE IF NOT EXISTS search_rotation (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    cursor INTEGER NOT NULL DEFAULT 0,
+    last_batch_size INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
+)
+"""
+
 JOB_RELEVANCE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS job_relevance (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -367,6 +376,7 @@ def init_db_conn(conn):
     conn.execute(SAVED_SEARCHES_SCHEMA)
     conn.execute(USER_JOBS_SCHEMA)
     conn.execute(USER_LOOKUP_RUNS_SCHEMA)
+    conn.execute(SEARCH_ROTATION_SCHEMA)
     conn.execute(JOB_RELEVANCE_SCHEMA)
     conn.execute(WHATSAPP_NOTIFICATIONS_SCHEMA)
     conn.execute(
