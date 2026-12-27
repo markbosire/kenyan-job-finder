@@ -46,6 +46,7 @@ let lastError = "";
 let starting = false;
 let stopped = false;
 let reconnectTimer = null;
+let qrRefreshTimer = null;
 let reconnectAttempts = 0;
 
 function log(...args) {
@@ -115,8 +116,25 @@ async function connect() {
               lastQrAscii
           );
         });
+        // Baileys does not always emit a replacement QR once the first code
+        // times out; refresh the socket so /qr and logs always show a live code.
+        if (qrRefreshTimer) clearTimeout(qrRefreshTimer);
+        qrRefreshTimer = setTimeout(() => {
+          if (connected || stopped) return;
+          log("[whatsapp] QR expired — reconnecting for a fresh code");
+          try {
+            if (sock && typeof sock.end === "function") {
+              sock.end(new Error("qr refresh"));
+            }
+          } catch (_) {}
+          scheduleReconnect("qr refresh");
+        }, 30000);
       }
       if (connection === "open") {
+        if (qrRefreshTimer) {
+          clearTimeout(qrRefreshTimer);
+          qrRefreshTimer = null;
+        }
         connected = true;
         me = s.user || null;
         lastQr = null;
@@ -127,6 +145,10 @@ async function connect() {
         log("[whatsapp] connected as", (me && me.id) || "unknown");
       }
       if (connection === "close") {
+        if (qrRefreshTimer) {
+          clearTimeout(qrRefreshTimer);
+          qrRefreshTimer = null;
+        }
         connected = false;
         const code =
           lastDisconnect &&
@@ -294,6 +316,7 @@ function shutdown(signal) {
   log("[whatsapp] stopping:", signal);
   stopped = true;
   if (reconnectTimer) clearTimeout(reconnectTimer);
+  if (qrRefreshTimer) clearTimeout(qrRefreshTimer);
   try {
     server.close();
   } catch (_) {}
