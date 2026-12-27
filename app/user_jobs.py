@@ -113,11 +113,33 @@ def distribute_user_jobs(conn, user_id, profile, now=None, new_urls=None):
     ).fetchall()
 
     matches = {}
-    for row in jobs:
-        job = dict(row)
-        keyword = match_job_for_profile(job, profile)
-        if keyword:
-            matches[job["url"]] = keyword
+    from . import job_relevance
+    if job_relevance.is_enabled():
+        job_dicts = [dict(row) for row in jobs]
+        full_profile = job_relevance.load_relevance_profile(conn, user_id) or profile
+        decisions = job_relevance.classify_jobs(
+            full_profile, job_dicts, conn=conn, user_id=user_id
+        )
+        levels = profile.get("job_levels") or []
+        for job in job_dicts:
+            decision = decisions.get(job_relevance.job_key(job)) or {}
+            if not decision.get("relevant"):
+                continue
+            if levels:
+                level = job_level_for(
+                    job.get("title") or "", job.get("description") or ""
+                )
+                if level not in levels:
+                    continue
+            matches[job["url"]] = (
+                decision.get("matched_role") or "Relevant match"
+            )
+    else:
+        for row in jobs:
+            job = dict(row)
+            keyword = match_job_for_profile(job, profile)
+            if keyword:
+                matches[job["url"]] = keyword
 
     existing = {
         row["url"]: row

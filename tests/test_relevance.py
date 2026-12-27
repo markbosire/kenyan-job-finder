@@ -228,3 +228,33 @@ def test_filter_relevant_database_protects_complete_profile_matches(tmp_path):
     urls = {r[0] for r in conn.execute("SELECT url FROM jobs")}
     conn.close()
     assert urls == {"https://x.test/policy", "https://x.test/tech"}
+
+
+def test_filter_relevant_database_protects_llm_relevant_jobs(tmp_path):
+    db_path = str(tmp_path / "jobs.db")
+    conn = get_db(db_path)
+    init_db_conn(conn)
+    conn.execute("INSERT INTO users (email, name, password_hash) VALUES ('r@x.com','R','x')")
+    for url, title in [
+        ("https://x.test/semantic", "Intern"),
+        ("https://x.test/noise", "Boat Engineer"),
+    ]:
+        conn.execute(
+            "INSERT INTO jobs (url, title, company, location, date_posted, source, description) "
+            "VALUES (?, ?, 'Co', 'Nairobi', '2026-12-20', 'Test', 'desc')",
+            (url, title),
+        )
+    conn.execute(
+        "INSERT INTO job_relevance "
+        "(user_id, job_url, profile_fingerprint, job_fingerprint, prompt_version, relevant) "
+        "VALUES (1, 'https://x.test/semantic', 'p', 'j', 'v', 1)"
+    )
+    conn.commit()
+    conn.close()
+    stats, removed, protected = filter_relevant_database(db_path, DEFAULT_KEYWORDS)
+    assert removed == 1
+    assert protected == 1
+    conn = sqlite3.connect(db_path)
+    urls = {r[0] for r in conn.execute("SELECT url FROM jobs")}
+    conn.close()
+    assert urls == {"https://x.test/semantic"}

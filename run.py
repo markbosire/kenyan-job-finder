@@ -99,6 +99,10 @@ def parse_args():
                         help='SQLite DB path (normal store mode)')
     parser.add_argument('--dump-json', type=str, default=None,
                         help='Write merged jobs JSON here and exit before DB store/postprocessing (worker mode)')
+    parser.add_argument('--profile-file', type=str, default=None,
+                        help='Candidate profile JSON; enables LLM semantic relevance filtering')
+    parser.add_argument('--profile-user-id', type=int, default=None,
+                        help='User id matching --profile-file (for relevance cache)')
     parser.add_argument('--skip-jobspy', action='store_true',
                         help='Skip JobSpy scrapers (only Kenya scrapers)')
     parser.add_argument('--skip-kenya', action='store_true',
@@ -723,12 +727,15 @@ def filter_by_days(jobs, days):
 
 
 def scrape_jobs(keywords, days=30, output='./data', skip_jobspy=False,
-                skip_kenya=False, nontech=False, skip_verify=False, log=None):
+                skip_kenya=False, nontech=False, skip_verify=False, log=None,
+                profile=None, profile_user_id=None, db_path=None):
     """Run every configured source for one keyword set, returning merged jobs.
 
     This is the reusable per-user scrape pipeline: all Kenya scrapers plus
     JobSpy/LinkedIn, merge, relevance gate, date verification and day window.
-    No DB writes happen here; the caller stores/isolates results.
+    No DB writes happen here; the caller stores/isolates results. When
+    ``profile`` is supplied the relevance gate uses semantic LLM matching
+    (cached in ``db_path``) instead of title-only keyword matching.
     """
     log = log or lgr
     from relevance import split_keywords, filter_relevant_jobs
@@ -771,7 +778,15 @@ def scrape_jobs(keywords, days=30, output='./data', skip_jobspy=False,
     from normalize import merge_and_dedupe
     merged = merge_and_dedupe(kenya_jobs, jobspy_df)
 
-    merged, relevance_stats = filter_relevant_jobs(merged, kw_list, log=log)
+    if profile:
+        from app.job_relevance import filter_jobs as filter_jobs_with_ai
+        merged, relevance_stats = filter_jobs_with_ai(
+            profile, merged, kw_list=kw_list,
+            db_path=db_path, user_id=profile_user_id,
+            log=log,
+        )
+    else:
+        merged, relevance_stats = filter_relevant_jobs(merged, kw_list, log=log)
     log.info("Relevance stats: %s", relevance_stats)
 
     if not skip_verify and merged:
@@ -799,6 +814,11 @@ def main():
     else:
         keywords = args.keywords
 
+    profile = None
+    profile_file = getattr(args, "profile_file", None)
+    if profile_file:
+        with open(profile_file, "r", encoding="utf-8") as fh:
+            profile = json.load(fh)
     merged = scrape_jobs(
         keywords,
         days=args.days,
@@ -808,6 +828,9 @@ def main():
         nontech=args.nontech,
         skip_verify=args.skip_verify,
         log=lgr,
+        profile=profile,
+        profile_user_id=getattr(args, "profile_user_id", None),
+        db_path=args.db,
     )
 
     if args.dump_json:

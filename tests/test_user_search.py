@@ -281,3 +281,44 @@ def test_user_search_auto_dedupes_after_storing(tmp_path, monkeypatch):
         assert feed[0]["url"] in {"https://ex.test/dup-a", "https://ex.test/dup-b"}
     finally:
         conn.close()
+
+
+def test_run_scrape_worker_passes_profile_file_for_ai_relevance(tmp_path, monkeypatch):
+    db_path = str(tmp_path / "jobs.db")
+    init_db(db_path)
+    conn = get_db(db_path)
+    try:
+        uid = _seed_user(
+            conn, "profile@example.com",
+            ["Policy Analyst", "Research Assistant"], ["Mid level"],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    seen = {}
+
+    class Done:
+        returncode = 0
+
+    def fake_run(cmd, **kwargs):
+        seen["cmd"] = list(cmd)
+        # Worker mode writes merged jobs JSON to --dump-json; return an empty list.
+        dump_path = cmd[cmd.index("--dump-json") + 1]
+        with open(dump_path, "w", encoding="utf-8") as fh:
+            json.dump([], fh)
+        return Done()
+
+    monkeypatch.setattr(user_search.subprocess, "run", fake_run)
+    jobs, error = user_search._run_scrape_worker(
+        uid, ["Policy Analyst"], 30, db_path, str(tmp_path),
+        skip_verify=True, skip_jobspy=True, skip_kenya=True, timeout=30,
+    )
+    assert error == ""
+    assert jobs == []
+    cmd = seen["cmd"]
+    assert "--profile-file" in cmd
+    assert cmd[cmd.index("--profile-user-id") + 1] == str(uid)
+    profile_path = cmd[cmd.index("--profile-file") + 1]
+    # Temp dir is cleaned up after the worker exits, so verify the flag shape.
+    assert profile_path.endswith("profile.json")

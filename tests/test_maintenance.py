@@ -549,3 +549,26 @@ def test_run_main_auto_dedupes_after_scrape(tmp_path, monkeypatch):
         assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 1
     finally:
         conn.close()
+
+
+def test_canonical_url_preserves_whatjobs_job_fragments_in_dedupe():
+    import maintenance as mt
+    base = "https://en-ke.whatjobs.com/jobs/technology-in-kenya"
+    a = {
+        "url": base + "#job-4206089",
+        "title": "Senior Software Engineer - AI Platform",
+        "company": "KES160,000 per year", "location": "Kenya",
+        "description": "Build AI platform systems in Python and cloud infrastructure.",
+    }
+    b = {
+        "url": base + "#job-4200003",
+        "title": "Senior Software Engineer - AI/ML",
+        "company": "KES220,000 per year", "location": "Kenya",
+        "description": "Build machine learning systems and data pipelines.",
+    }
+    assert mt.canonical_url(a["url"]).endswith("#job-4206089")
+    assert mt.canonical_url(b["url"]).endswith("#job-4200003")
+    assert mt.classify_pair(a, b) is None
+    assert mt.classify_pair(a, dict(a)) == "duplicate"
+    clusters, _ = mt.find_duplicate_clusters([a, b])
+    assert clusters == []

@@ -257,6 +257,16 @@ def filter_relevant_database(db_path, keywords, dry_run=False, log=None):
                         protected.add(r[0])
             except Exception:
                 pass
+        # Semantic (LLM) relevance decisions protect jobs even when their titles
+        # do not match a static keyword phrase.
+        try:
+            for r in conn.execute(
+                "SELECT DISTINCT job_url FROM job_relevance WHERE relevant = 1"
+            ):
+                if r[0]:
+                    protected.add(r[0])
+        except Exception:
+            pass
         profiles = []
         try:
             from app.user_jobs import list_complete_profiles, match_job_for_profile

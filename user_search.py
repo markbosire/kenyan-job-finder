@@ -29,6 +29,7 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from app.candidate_profile import load_candidate_profile
 from app.db import get_db, init_db_conn
 from app.user_jobs import (
     distribute_user_jobs,
@@ -83,6 +84,18 @@ def _run_scrape_worker(user_id, keywords, days, db_path, log_dir,
         "--output", out_dir,
         "--db", db_path,
     ]
+    try:
+        worker_profile = load_candidate_profile(db_path, user_id)
+    except Exception:
+        worker_profile = None
+    if worker_profile and worker_profile.get("desired_jobs"):
+        profile_path = os.path.join(tmp_root, "profile.json")
+        with open(profile_path, "w", encoding="utf-8") as fh:
+            json.dump(worker_profile, fh, ensure_ascii=False)
+        cmd.extend([
+            "--profile-file", profile_path,
+            "--profile-user-id", str(user_id),
+        ])
     if skip_verify:
         cmd.append("--skip-verify")
     if skip_jobspy:

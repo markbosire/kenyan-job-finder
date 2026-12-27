@@ -25,6 +25,8 @@ import logging
 import time
 from datetime import datetime, timezone
 
+from app import job_relevance
+from app.classification import job_level_for
 from app.db import get_db, init_db_conn
 from app.job_visibility import visible_jobs_sql
 from app.user_jobs import (
@@ -102,6 +104,50 @@ def lookup_brightermonday(profile, days_limit, max_pages, search_keywords=None,
         config["brightermonday_search_keywords"] = list(search_keywords)
     scraper = BrighterMonday(config)
     return list(scraper.scrape() or [])
+
+
+def _lookup_candidate_matches(db_path, profile, jobs, log=None):
+    """Match lightweight lookup candidates to a profile.
+
+    With AI relevance enabled, uses semantic title+description decisions
+    (so generic titles like "Intern" are judged by the description) with the
+    same level check as the static matcher. When AI relevance is disabled,
+    preserves the legacy deterministic matcher.
+    """
+    out = {}
+    if not jobs:
+        return out
+    if not job_relevance.is_enabled():
+        for job in jobs:
+            matched = match_job_for_profile(job, profile)
+            if matched:
+                out[job_relevance.job_key(job)] = matched
+        return out
+    uid = profile.get("user_id")
+    conn = get_db(db_path)
+    try:
+        full_profile = (
+            job_relevance.load_relevance_profile(conn, uid)
+            if uid is not None else {}
+        ) or profile
+        decisions = job_relevance.classify_jobs(
+            full_profile, jobs, conn=conn, user_id=uid, log=log
+        )
+    finally:
+        conn.close()
+    levels = profile.get("job_levels") or []
+    for job in jobs:
+        decision = decisions.get(job_relevance.job_key(job)) or {}
+        if not decision.get("relevant"):
+            continue
+        if levels:
+            level = job_level_for(
+                job.get("title") or "", job.get("description") or ""
+            )
+            if level not in levels:
+                continue
+        out[job_relevance.job_key(job)] = decision.get("matched_role") or "Relevant match"
+    return out
 
 
 def _resolve_and_classify_new(db_path, new_urls=None, log=None):
@@ -188,7 +234,7 @@ def _lookup_profiles(db_path, profiles, days_limit, max_pages, max_details,
                     ustate["errors"].append(f"{query}: {exc}")
                     log.warning("User %s lookup '%s' failed: %s", uid, query, exc)
                 look = {"found": len(results or []), "new_candidates": 0}
-                candidates = []
+                raw_candidates = []
                 for job in results or []:
                     url = job.get("url") or ""
                     if not url:
@@ -198,12 +244,16 @@ def _lookup_profiles(db_path, profiles, days_limit, max_pages, max_details,
                         continue
                     if job.get("expired"):
                         continue
-                    # Keep lookups profile-specific: desired role + level.
-                    if not match_job_for_profile(job, profile):
-                        continue
                     seen_candidates.add(url)
-                    candidates.append(job)
-                    look["new_candidates"] += 1
+                    raw_candidates.append(job)
+                matched_candidates = _lookup_candidate_matches(
+                    db_path, profile, raw_candidates, log=log
+                )
+                candidates = []
+                for job in raw_candidates:
+                    if job_relevance.job_key(job) in matched_candidates:
+                        look["new_candidates"] += 1
+                        candidates.append(job)
                 if candidates:
                     verified = candidates
                     try:
@@ -240,6 +290,7 @@ def _lookup_profiles(db_path, profiles, days_limit, max_pages, max_details,
                 ustate["errors"].append(f"BrighterMonday: {exc}")
                 log.warning("User %s BrighterMonday lookup failed: %s", uid, exc)
             bm_look = {"found": len(bm_jobs or []), "new_candidates": 0}
+            bm_candidates = []
             for job in bm_jobs or []:
                 url = job.get("url") or ""
                 if not url:
@@ -249,9 +300,15 @@ def _lookup_profiles(db_path, profiles, days_limit, max_pages, max_details,
                     continue
                 if job.get("expired"):
                     continue
-                if not match_job_for_profile(job, profile):
-                    continue
                 seen_candidates.add(url)
+                bm_candidates.append(job)
+            bm_matched = _lookup_candidate_matches(
+                db_path, profile, bm_candidates, log=log
+            )
+            for job in bm_candidates:
+                if job_relevance.job_key(job) not in bm_matched:
+                    continue
+                url = job.get("url") or ""
                 known_urls.add(url)
                 bm_look["new_candidates"] += 1
                 ustate["new_urls"].append(url)

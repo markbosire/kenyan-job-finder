@@ -624,6 +624,11 @@ def normalize_location(location):
     return " ".join(t for t in _clean_text(raw).split() if t not in {"kenya", "ke"})
 
 
+_JOB_FRAGMENT_RE = re.compile(
+    r"^(?:job|jobs|jobid|job_id|posting|position|career|vacancy)[-_/:]?\d+$", re.I
+)
+
+
 @lru_cache(maxsize=8192)
 def canonical_url(url):
     try:
@@ -634,8 +639,15 @@ def canonical_url(url):
         host = (p.hostname or "").lower()
         if host.startswith("www."):
             host = host[4:]
+        # Some boards (e.g. WhatJobs) expose every job as a fragment on one
+        # listing page (https://.../jobs/technology-in-kenya#job-4206089).
+        # Dropping that fragment would collapse distinct jobs into one.
+        fragment = ""
+        raw_fragment = p.fragment or ""
+        if _JOB_FRAGMENT_RE.match(raw_fragment) or raw_fragment.isdigit():
+            fragment = raw_fragment
         return urlunparse(("https" if p.scheme in ("http", "https") else p.scheme,
-                           host, path, "", urlencode(query), ""))
+                           host, path, "", urlencode(query), fragment))
     except Exception:
         return str(url or "").strip()
 

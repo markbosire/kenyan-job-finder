@@ -162,6 +162,24 @@ CREATE TABLE IF NOT EXISTS user_jobs (
 )
 """
 
+JOB_RELEVANCE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS job_relevance (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    job_url TEXT NOT NULL,
+    profile_fingerprint TEXT NOT NULL,
+    job_fingerprint TEXT NOT NULL,
+    prompt_version TEXT NOT NULL,
+    relevant INTEGER NOT NULL,
+    confidence REAL NOT NULL DEFAULT 0,
+    matched_role TEXT,
+    reason TEXT,
+    provider TEXT,
+    model TEXT,
+    decided_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+    PRIMARY KEY (user_id, job_url)
+)
+"""
+
 WHATSAPP_NOTIFICATIONS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS whatsapp_notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -349,6 +367,7 @@ def init_db_conn(conn):
     conn.execute(SAVED_SEARCHES_SCHEMA)
     conn.execute(USER_JOBS_SCHEMA)
     conn.execute(USER_LOOKUP_RUNS_SCHEMA)
+    conn.execute(JOB_RELEVANCE_SCHEMA)
     conn.execute(WHATSAPP_NOTIFICATIONS_SCHEMA)
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_whatsapp_notifications_user_sent "
@@ -373,6 +392,10 @@ def init_db_conn(conn):
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_user_lookup_runs_user_started "
         "ON user_lookup_runs(user_id, started_at DESC)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_job_relevance_user_relevant "
+        "ON job_relevance(user_id, relevant)"
     )
     _ai_usage_migrations(conn)
     _ai_usage_indexes(conn)
