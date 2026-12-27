@@ -66,8 +66,8 @@
   .filters{display:grid;grid-template-columns:repeat(4,1fr);}
   .field{padding:22px 24px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);min-width:0;}
   .field:nth-child(4n){border-right:none;}
-  .field:nth-last-child(-n+3){border-bottom:none;}
-  .field-actions{grid-column:span 2;border-right:none;}
+  .field:nth-last-child(-n+4){border-bottom:none;}
+  .field-actions{grid-column:span 1;border-right:none;}
   .field label{display:flex;align-items:center;gap:8px;font-family:'PT Mono',monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--green);margin-bottom:10px;}
   .field input,.field select{width:100%;border:1px solid var(--line);border-radius:5px;padding:10px 13px;font-family:'IBM Plex Sans',sans-serif;font-size:13.5px;color:var(--ink);background:#fff;height:42px;}
   .field select{cursor:pointer;}
@@ -144,9 +144,9 @@
     .filters{grid-template-columns:repeat(2,1fr);}
     .field:nth-child(4n){border-right:1px solid var(--line);}
     .field:nth-child(2n){border-right:none;}
-    .field-actions{grid-column:span 2;border-right:none;}
-    .field:nth-last-child(-n+3){border-bottom:1px solid var(--line);}
-    .field:last-child{border-bottom:none;}
+    .field-actions{grid-column:span 1;border-right:none;}
+    .field:nth-last-child(-n+4){border-bottom:1px solid var(--line);}
+    .field:nth-last-child(-n+2){border-bottom:none;}
   }
   @media(max-width:700px){
     body{padding:0 0 84px;}
@@ -158,7 +158,7 @@
     .field{padding:20px 18px;border-right:none;}
     .field:nth-child(2n),.field:nth-child(4n){border-right:none;}
     .field-actions{grid-column:auto;}
-    .field:nth-last-child(-n+3){border-bottom:1px solid var(--line);}
+    .field:nth-last-child(-n+4){border-bottom:1px solid var(--line);}
     .field:last-child{border-bottom:none;}
     .remembered{padding:14px 18px 16px;}
     .rem-apply{max-width:210px;}
@@ -246,6 +246,18 @@
         <input type="text" id="location-filter" placeholder="Nairobi, remote..." autocomplete="off">
       </div>
       <div class="field">
+        <label for="date-filter"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg>Date posted</label>
+        <select id="date-filter">
+          <option value="">Any time</option>
+          <option value="1d">Last 1 day</option>
+          <option value="3d">Last 3 days</option>
+          <option value="7d">Last 1 week</option>
+          <option value="14d">Last 2 weeks</option>
+          <option value="30d">Last 1 month</option>
+          <option value="older">Older than 1 month</option>
+        </select>
+      </div>
+      <div class="field">
         <label for="level-filter"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg>Job level</label>
         <select id="level-filter"><option value="">All levels</option></select>
       </div>
@@ -289,7 +301,9 @@ const API_BASE = '';
 const PAGE_SIZE = 10;
 const LEVEL_ORDER = ['Internship','Entry level','Junior','Mid level','Senior','Lead / Principal','Manager','Director / Executive'];
 const TYPE_ORDER = ['Research & Policy','Politics & Elections','Programme Management','International Relations','Monitoring & Evaluation','ESG & Sustainability','Climate & Environment','Communications & Advocacy','Marketing & Social Media','Governance & Compliance','Security & Intelligence','Humanitarian & Refugee','Gender & Inclusion','Development & Trade','Sales & Business Development','Customer Service & Success','Administrative & Office Support','Records & Information Management','HR, Procurement & Logistics','Operations & Admin','Backend','Frontend','Full Stack','Mobile','DevOps / Cloud','Data','AI / ML','QA / Testing','Security','IT Support','Design / UX','Product / Project','Software Engineering','Other'];
-const DEFAULT_STATE = { tab: 'all', q: '', source: 'all', location: '', level: '', type: '', method: '' };
+const DEFAULT_STATE = { tab: 'all', q: '', source: 'all', location: '', date: '', level: '', type: '', method: '' };
+const DATE_VALUES = ['1d', '3d', '7d', '14d', '30d', 'older'];
+const DATE_DAYS = { '1d': 1, '3d': 3, '7d': 7, '14d': 14, '30d': 30 };
 const METHOD_VALUES = ['email', 'form', 'mixed', 'unknown'];
 const METHOD_LABELS = { email: 'Email CV', form: 'Online form', mixed: 'Email or online', unknown: 'Not specified' };
 const STORAGE_PREFIX = 'wueh.jobs.filters.';
@@ -303,6 +317,7 @@ let rememberTimer = null;
 const searchInput = document.getElementById('search-input');
 const sourceFilter = document.getElementById('source-filter');
 const locationFilter = document.getElementById('location-filter');
+const dateFilter = document.getElementById('date-filter');
 const levelFilter = document.getElementById('level-filter');
 const typeFilter = document.getElementById('type-filter');
 const methodFilter = document.getElementById('method-filter');
@@ -371,6 +386,7 @@ function sanitizeState(){
   state.q = String(state.q || '');
   state.location = String(state.location || '');
   state.source = state.source && state.source !== 'all' && sources.has(state.source) ? state.source : 'all';
+  state.date = DATE_VALUES.indexOf(state.date) !== -1 ? state.date : '';
   state.level = state.level && levels.has(state.level) ? state.level : '';
   state.type = state.type && types.has(state.type) ? state.type : '';
   state.method = METHOD_VALUES.indexOf(state.method) !== -1 ? state.method : '';
@@ -392,13 +408,14 @@ function methodIcon(method){
 }
 
 function stateHasFilterFields(){
-  return !!(state.q.trim() || state.location.trim() || state.source !== 'all' || state.level || state.type || state.method);
+  return !!(state.q.trim() || state.location.trim() || state.source !== 'all' || state.date || state.level || state.type || state.method);
 }
 
 function readControls(){
   state.q = searchInput.value;
   state.source = sourceFilter.value;
   state.location = locationFilter.value;
+  state.date = dateFilter.value;
   state.level = levelFilter.value;
   state.type = typeFilter.value;
   state.method = methodFilter.value;
@@ -408,6 +425,7 @@ function writeControls(){
   searchInput.value = state.q;
   sourceFilter.value = state.source;
   locationFilter.value = state.location;
+  dateFilter.value = state.date;
   levelFilter.value = state.level;
   typeFilter.value = state.type;
   methodFilter.value = state.method;
@@ -423,6 +441,7 @@ function queryFromState(){
   if (state.q.trim()) q.q = state.q.trim();
   if (state.source && state.source !== 'all') q.source = state.source;
   if (state.location.trim()) q.location = state.location.trim();
+  if (state.date) q.date = state.date;
   if (state.level) q.level = state.level;
   if (state.type) q.type = state.type;
   if (state.method) q.method = state.method;
@@ -434,7 +453,7 @@ function stateFromQuery(query){
   const next = Object.assign({}, DEFAULT_STATE);
   query = query || {};
   if (['all','bookmarked','applied','ignored'].indexOf(query.tab) !== -1) next.tab = query.tab;
-  ['q','source','location','level','type','method'].forEach(function(key){
+  ['q','source','location','date','level','type','method'].forEach(function(key){
     if (typeof query[key] === 'string') next[key] = query[key];
   });
   if (!next.source) next.source = 'all';
@@ -454,6 +473,7 @@ function persistState(){
   if (state.q.trim()) params.set('q', state.q.trim());
   if (state.source !== 'all') params.set('source', state.source);
   if (state.location.trim()) params.set('location', state.location.trim());
+  if (state.date) params.set('date', state.date);
   if (state.level) params.set('level', state.level);
   if (state.type) params.set('type', state.type);
   if (state.method) params.set('method', state.method);
@@ -468,7 +488,7 @@ function persistState(){
 
 function suggestedQueryFromParams(){
   const params = new URLSearchParams(location.search);
-  const keys = ['tab','q','source','location','level','type','method'];
+  const keys = ['tab','q','source','location','date','level','type','method'];
   if (!keys.some(function(k){ return params.has(k); })) return null;
   const next = Object.assign({}, DEFAULT_STATE);
   keys.forEach(function(k){ if (params.has(k)) next[k] = params.get(k) || ''; });
@@ -578,6 +598,25 @@ function renderJobs(jobs){
   }).join('');
 }
 
+function jobAgeDays(job){
+  const raw = ((job && job.date_posted) || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
+  const posted = new Date(raw + 'T00:00:00');
+  if (isNaN(posted.getTime())) return null;
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((today - posted) / 86400000);
+}
+
+function matchesDateFilter(job){
+  if (!state.date) return true;
+  const age = jobAgeDays(job);
+  if (age === null) return false;
+  if (state.date === 'older') return age > 30;
+  const cutoff = DATE_DAYS[state.date];
+  return typeof cutoff === 'number' && age <= cutoff;
+}
+
 function applyFilters(options){
   options = options || {};
   if (options.read !== false) readControls();
@@ -591,6 +630,7 @@ function applyFilters(options){
     if (location && (j.location || '').toLowerCase().indexOf(location) === -1) return false;
     if (state.level && j.job_level !== state.level) return false;
     if (state.type && j.job_type !== state.type) return false;
+    if (state.date && !matchesDateFilter(j)) return false;
     if (state.method){
       const jobMethod = methodForJob(j);
       if (state.method === 'email' && jobMethod !== 'email' && jobMethod !== 'mixed') return false;
@@ -630,6 +670,7 @@ clearBtn.addEventListener('click', function(){
   state.q = '';
   state.source = 'all';
   state.location = '';
+  state.date = '';
   state.level = '';
   state.type = '';
   state.method = '';
@@ -647,6 +688,7 @@ tabBar.addEventListener('click', function(e){
 searchInput.addEventListener('input', function(){ applyFilters(); });
 sourceFilter.addEventListener('change', function(){ applyFilters(); });
 locationFilter.addEventListener('input', function(){ applyFilters(); });
+dateFilter.addEventListener('change', function(){ applyFilters(); });
 levelFilter.addEventListener('change', function(){ applyFilters(); });
 typeFilter.addEventListener('change', function(){ applyFilters(); });
 methodFilter.addEventListener('change', function(){ applyFilters(); });

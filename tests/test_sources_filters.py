@@ -193,6 +193,12 @@ def test_jobs_page_markup_has_tabs_filters_and_actions(client, db_path):
     assert 'id="level-filter"' in html
     assert 'id="type-filter"' in html
     assert 'id="method-filter"' in html
+    assert 'id="date-filter"' in html
+    assert 'value="1d"' in html and "Last 1 day" in html
+    assert 'value="7d"' in html and "Last 1 week" in html
+    assert 'value="14d"' in html and "Last 2 weeks" in html
+    assert 'value="30d"' in html and "Last 1 month" in html
+    assert 'value="older"' in html and "Older than 1 month" in html
     assert 'value="email"' in html and "Email CV" in html
     assert 'value="form"' in html and "Online form" in html
     assert 'value="mixed"' in html and "Email or online" in html
@@ -253,6 +259,12 @@ def test_saved_searches_crud_and_isolation(app, db_path):
     assert bm["label"] == "Bookmarked Jobs"
     assert bm["query"] == {"tab": "bookmarked"}
 
+    dated = a.post("/api/saved-searches", json={"date": "7d", "tab": "applied"})
+    assert dated.status_code == 200
+    dm = dated.get_json()["search"]
+    assert dm["label"] == "Last 1 week · Applied Jobs"
+    assert dm["query"] == {"date": "7d", "tab": "applied"}
+
 
 def test_saved_searches_validation_and_gating(client):
     assert client.get("/api/saved-searches").status_code == 401
@@ -266,6 +278,7 @@ def test_saved_searches_validation_and_gating(client):
     assert client.post("/api/saved-searches", json={}).status_code == 400
     assert client.post("/api/saved-searches", json={"source": "all", "tab": "all"}).status_code == 400
     assert client.post("/api/saved-searches", json={"tab": "bogus"}).status_code == 400
+    assert client.post("/api/saved-searches", json={"date": "bogus"}).status_code == 400
     assert client.post("/api/saved-searches", json={"q": ["bad"]}).status_code == 400
     assert client.delete("/api/saved-searches/999").status_code == 404
 

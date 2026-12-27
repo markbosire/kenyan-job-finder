@@ -12,8 +12,17 @@ import sqlite3
 
 from .db import get_db
 
-ALLOWED_QUERY_KEYS = ("q", "source", "location", "level", "type", "method", "tab")
+ALLOWED_QUERY_KEYS = ("q", "source", "location", "level", "type", "method", "date", "tab")
 TAB_VALUES = ("all", "bookmarked", "applied", "ignored")
+DATE_VALUES = ("1d", "3d", "7d", "14d", "30d", "older")
+DATE_LABELS = {
+    "1d": "Last 1 day",
+    "3d": "Last 3 days",
+    "7d": "Last 1 week",
+    "14d": "Last 2 weeks",
+    "30d": "Last 1 month",
+    "older": "Older than 1 month",
+}
 MAX_SAVED_PER_USER = 12
 
 
@@ -48,9 +57,10 @@ def normalize_query(data):
         ("level", 60),
         ("type", 60),
         ("method", 30),
+        ("date", 12),
     ):
         value = _clean_value(data.get(key), key, max_len)
-        if key in ("source", "level", "type") and value.lower() in ("all", "any"):
+        if key in ("source", "level", "type", "date") and value.lower() in ("all", "any"):
             value = ""
         if value:
             query[key] = value
@@ -63,6 +73,15 @@ def normalize_query(data):
                 "method must be email, form, mixed or unknown"
             )
         query["method"] = method
+
+    date_value = query.get("date", "")
+    if date_value:
+        date_value = date_value.lower()
+        if date_value not in DATE_VALUES:
+            raise SavedSearchValidationError(
+                "date must be one of: 1d, 3d, 7d, 14d, 30d, older"
+            )
+        query["date"] = date_value
 
     tab = data.get("tab", "all")
     if tab is None or tab == "":
@@ -102,6 +121,8 @@ def query_label(query):
         "mixed": "Email or online",
         "unknown": "Not specified",
     }
+    if query.get("date") in DATE_LABELS:
+        parts.append(DATE_LABELS[query["date"]])
     if query.get("method") in method_labels:
         parts.append(method_labels[query["method"]])
     if query.get("tab") == "bookmarked":
