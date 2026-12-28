@@ -1207,7 +1207,7 @@ async function init(){
   await Promise.all([jobsPromise, savedPromise]);
 }
 
-window.addEventListener('popstate', function(){
+function syncStateFromLocation(){
   if (!initialized) return;
   const fromUrl = suggestedQueryFromParams();
   state = stateFromQuery(fromUrl || Object.assign({}, DEFAULT_STATE));
@@ -1215,6 +1215,13 @@ window.addEventListener('popstate', function(){
   writeControls();
   currentPage = 1;
   loadJobs({ includeFacets: !facetsLoaded, showSkeleton: true, persist: false, remember: false });
+}
+
+window.addEventListener('popstate', syncStateFromLocation);
+// Browsers may restore the jobs page from the back-forward cache with old
+// form/filter state when navigating back to "/"; sync it to the current URL.
+window.addEventListener('pageshow', function(e){
+  if (e.persisted) syncStateFromLocation();
 });
 
 document.getElementById('logout-btn').addEventListener('click', async function(){

@@ -237,5 +237,7 @@ def test_jobs_page_has_loading_skeletons_and_paginated_fetch_markup(client):
     assert "storedState()" not in html
     assert "localStorage.setItem(STORAGE_PREFIX" not in html
     assert "const initial = fromUrl || Object.assign({}, DEFAULT_STATE)" in html
+    assert "event.persisted" in html or "e.persisted" in html
+    assert "syncStateFromLocation" in html
     # No unconditional client-side all-jobs fetch marker left behind.
     assert "JOBS = await jobsResp.json()" not in html
