@@ -325,7 +325,7 @@
       </div>
       <div class="field">
         <label for="source-filter"><svg class="ic" aria-hidden="true"><use href="#i-globe"/></svg>Source</label>
-        <select id="source-filter"><option value="all">All sources</option></select>
+        <select id="source-filter" autocomplete="off"><option value="all">All sources</option></select>
       </div>
       <div class="field">
         <label for="location-filter"><svg class="ic" aria-hidden="true"><use href="#i-pin"/></svg>Location</label>
@@ -333,7 +333,7 @@
       </div>
       <div class="field">
         <label for="date-filter"><svg class="ic" aria-hidden="true"><use href="#i-calendar"/></svg>Date posted</label>
-        <select id="date-filter">
+        <select id="date-filter" autocomplete="off">
           <option value="">Any time</option>
           <option value="1d">Last 1 day</option>
           <option value="3d">Last 3 days</option>
@@ -345,15 +345,15 @@
       </div>
       <div class="field">
         <label for="level-filter"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg>Job level</label>
-        <select id="level-filter"><option value="">All levels</option></select>
+        <select id="level-filter" autocomplete="off"><option value="">All levels</option></select>
       </div>
       <div class="field">
         <label for="type-filter"><svg class="ic" aria-hidden="true"><use href="#i-bolt"/></svg>Job type</label>
-        <select id="type-filter"><option value="">All types</option></select>
+        <select id="type-filter" autocomplete="off"><option value="">All types</option></select>
       </div>
       <div class="field">
         <label for="method-filter"><svg class="ic" aria-hidden="true"><use href="#i-mail"/></svg>Application method</label>
-        <select id="method-filter">
+        <select id="method-filter" autocomplete="off">
           <option value="">All methods</option>
           <option value="email">Email CV</option>
           <option value="form">Online form</option>
@@ -649,8 +649,13 @@ function persistState(){
   try {
     history.replaceState(null, '', location.pathname + (qs ? '?' + qs : ''));
   } catch (_) {}
+}
+
+function clearLegacyStoredFilters(){
   try {
-    localStorage.setItem(STORAGE_PREFIX + currentUserKey, JSON.stringify(state));
+    Object.keys(localStorage).forEach(function(key){
+      if (key.indexOf(STORAGE_PREFIX) === 0) localStorage.removeItem(key);
+    });
   } catch (_) {}
 }
 
@@ -662,16 +667,6 @@ function suggestedQueryFromParams(){
   keys.forEach(function(k){ if (params.has(k)) next[k] = params.get(k) || ''; });
   if (!next.source) next.source = 'all';
   return next;
-}
-
-function storedState(){
-  try {
-    const raw = localStorage.getItem(STORAGE_PREFIX + currentUserKey);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return null;
-    return Object.assign({}, DEFAULT_STATE, parsed);
-  } catch (_) { return null; }
 }
 
 function rememberCurrentQuery(){
@@ -1200,8 +1195,9 @@ async function init(){
   currentUserKey = String(user.email || user.id || 'default').toLowerCase();
   document.getElementById('account-name').textContent = user.name || user.email || '';
 
+  clearLegacyStoredFilters();
   const fromUrl = suggestedQueryFromParams();
-  const initial = fromUrl || storedState() || Object.assign({}, DEFAULT_STATE);
+  const initial = fromUrl || Object.assign({}, DEFAULT_STATE);
   state = stateFromQuery(initial);
   sanitizeState();
   writeControls();
@@ -1210,6 +1206,16 @@ async function init(){
   const savedPromise = loadSavedSearches();
   await Promise.all([jobsPromise, savedPromise]);
 }
+
+window.addEventListener('popstate', function(){
+  if (!initialized) return;
+  const fromUrl = suggestedQueryFromParams();
+  state = stateFromQuery(fromUrl || Object.assign({}, DEFAULT_STATE));
+  sanitizeState();
+  writeControls();
+  currentPage = 1;
+  loadJobs({ includeFacets: !facetsLoaded, showSkeleton: true, persist: false, remember: false });
+});
 
 document.getElementById('logout-btn').addEventListener('click', async function(){
   const btn = document.getElementById('logout-btn');
